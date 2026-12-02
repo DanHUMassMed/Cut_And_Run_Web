@@ -118,10 +118,10 @@ class Macs2Settings(BaseModel):
 class HomerSettings(BaseModel):
     """HOMER findPeaks and annotatePeaks parameters."""
 
-    homer_narrow_style: Literal["factor", "histone"] = "factor"
+    homer_narrow_style: str = "factor"
     homer_narrow_fold: float = Field(default=2.0, gt=0.0)
     homer_narrow_local_fold: float | None = Field(default=3.0, ge=0.0)
-    homer_broad_style: Literal["factor", "histone"] = "histone"
+    homer_broad_style: str = "histone"
     homer_broad_fold: float = Field(default=1.5, gt=0.0)
     homer_broad_local_fold: float | None = Field(default=1.0, ge=0.0)
     homer_broad_min_dist: int | None = Field(default=1000, ge=0)
@@ -259,10 +259,10 @@ class ExperimentConfigModel(_ResourceLimitsFields):
     macs2_broad: bool = False
     macs2_broad_cutoff: float = Field(default=0.05, gt=0.0, le=1.0)
 
-    homer_narrow_style: Literal["factor", "histone"] = "factor"
+    homer_narrow_style: str = "factor"
     homer_narrow_fold: float = Field(default=2.0, gt=0.0)
     homer_narrow_local_fold: float | None = Field(default=3.0, ge=0.0)
-    homer_broad_style: Literal["factor", "histone"] = "histone"
+    homer_broad_style: str = "histone"
     homer_broad_fold: float = Field(default=1.5, gt=0.0)
     homer_broad_local_fold: float | None = Field(default=1.0, ge=0.0)
     homer_broad_min_dist: int | None = Field(default=1000, ge=0)
@@ -331,6 +331,8 @@ class ExperimentConfigModel(_ResourceLimitsFields):
         "genome_fasta",
         "chrom_sizes",
         "macs2_gsize",
+        "homer_narrow_style",
+        "homer_broad_style",
         "annotatepeaks_size",
         "metapeak_reference_point",
         "heatmap_colormap",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import signal
 import time
 from pathlib import Path
@@ -145,6 +146,32 @@ weblog {{
             return {"status": "stopping"}
         except ProcessLookupError:
             return {"status": "process_already_exited"}
+
+    def _delete_nextflow_dirs(self) -> list[str]:
+        deleted: list[str] = []
+        for target in (self._settings.work_dir, self._settings.nextflow_dir):
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+                deleted.append(target.name)
+            elif target.is_dir():
+                shutil.rmtree(target)
+                deleted.append(target.name)
+        return deleted
+
+    async def reset(self) -> dict[str, Any]:
+        if self.tracker.status == "running" and self.process is not None:
+            raise RuntimeError(
+                "Cannot reset pipeline while a run is active. Stop the pipeline first."
+            )
+
+        deleted = await asyncio.to_thread(self._delete_nextflow_dirs)
+        self.tracker.reset_to_idle()
+        self.broadcaster.clear_history()
+        return {
+            "status": "reset",
+            "deleted": deleted,
+            "workspace": str(self._settings.workspace_dir),
+        }
 
     async def stream_subprocess_output(self, proc: SubprocessHandle) -> None:
         self.tracker.status = "running"

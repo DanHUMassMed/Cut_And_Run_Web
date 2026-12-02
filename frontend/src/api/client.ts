@@ -4,6 +4,7 @@ import type {
   DirectoryListingResponse,
   ExperimentConfig,
   NativeDirectoryPickResponse,
+  PipelineResetResponse,
   PipelineStatusResponse,
   PreflightResponse,
   ProjectCreatePayload,
@@ -206,6 +207,9 @@ export const api = {
 
   stopPipeline: (): Promise<{ status: string }> =>
     requestJson<{ status: string }>("/api/pipeline/stop", { method: "POST" }),
+
+  resetPipeline: (): Promise<PipelineResetResponse> =>
+    requestJson<PipelineResetResponse>("/api/pipeline/reset", { method: "POST" }),
 
   // Results
   getResultsFiles: (): Promise<ResultsListResponse> =>

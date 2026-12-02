@@ -136,15 +136,20 @@ class TaskTracker:
     stats: dict[str, Any] = field(default_factory=lambda: PipelineStats().model_dump())
 
     def reset_for_run(self, start_time: float) -> None:
+        self.reset_to_idle()
+        self.start_time = start_time
+        self.status = "running"
+
+    def reset_to_idle(self) -> None:
         self.tasks.clear()
         self.run_name = None
-        self.start_time = start_time
+        self.start_time = None
         self.end_time = None
         self.return_code = None
         self.cancel_requested = False
         self.reported_total = 0
         self.reported_cached = 0
-        self.status = "running"
+        self.status = "idle"
         self.stats = PipelineStats().model_dump()
 
     def compute_stats(self) -> dict[str, Any]:

@@ -46,6 +46,7 @@ import { api } from "../../api/client";
 import type { PipelineStreamState } from "../../hooks/usePipelineStream";
 import type { PreflightResponse } from "../../types/api";
 import { CodeEditor, CodeViewer } from "../../components/common/CodeSurface";
+import { ConfirmDialog } from "../../components/common/ConfirmDialog";
 import { EmptyState } from "../../components/common/EmptyState";
 import { PageHeader } from "../../components/common/PageHeader";
 import { MONOSPACE_FONT_FAMILY } from "../../theme/theme";
@@ -96,6 +97,8 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
   const [checkingPreflight, setCheckingPreflight] = useState<boolean>(false);
   const [launching, setLaunching] = useState<boolean>(false);
   const [stopping, setStopping] = useState<boolean>(false);
+  const [resetting, setResetting] = useState<boolean>(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
 
   const [taskStatusFilter, setTaskStatusFilter] = useState<TaskStatusFilter>("all");
   const [taskSearch, setTaskSearch] = useState<string>("");
@@ -255,6 +258,26 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
     }
   };
 
+  const handleResetPipeline = async () => {
+    setResetting(true);
+    try {
+      const res = await api.resetPipeline();
+      setResetConfirmOpen(false);
+      stream.clearLogs();
+      const statusSnap = await api.getPipelineStatus();
+      stream.refreshFromStatus(statusSnap);
+      if (res.deleted.length > 0) {
+        onNotify(`Reset pipeline: deleted ${res.deleted.join(" and ")}`, "success");
+      } else {
+        onNotify("Pipeline reset: no work or .nextflow directories found", "info");
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to reset pipeline", "error");
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const handleCopyLogs = async () => {
     try {
       await navigator.clipboard.writeText(filteredLogs.join(""));
@@ -329,6 +352,17 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
               onClick={() => void handleRunPreflight()}
             >
               {checkingPreflight ? "Checking..." : "Pre-Flight Check"}
+            </Button>
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={
+                resetting ? <CircularProgress size={16} color="inherit" /> : <RestartAltIcon />
+              }
+              disabled={isRunning || resetting || launching || stopping}
+              onClick={() => setResetConfirmOpen(true)}
+            >
+              {resetting ? "Resetting..." : "Reset Pipeline"}
             </Button>
             {!isRunning ? (
               <Button
@@ -753,6 +787,23 @@ export const PipelinePage: React.FC<PipelinePageProps> = ({
           </Box>
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={resetConfirmOpen}
+        title="Reset Pipeline?"
+        message={
+          <>
+            This will permanently delete the <code>work</code> and <code>.nextflow</code>{" "}
+            directories in <code>{projectPath}</code>. Cached Nextflow task results will be
+            removed and the next run will start fresh.
+          </>
+        }
+        confirmLabel="Reset Pipeline"
+        confirmColor="error"
+        busy={resetting}
+        onConfirm={() => void handleResetPipeline()}
+        onCancel={() => setResetConfirmOpen(false)}
+      />
     </Stack>
   );
 };

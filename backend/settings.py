@@ -113,8 +113,16 @@ class WorkspaceSettings:
         return self.workspace_dir / "run.sh"
 
     @property
+    def work_dir(self) -> Path:
+        return self.workspace_dir / "work"
+
+    @property
+    def nextflow_dir(self) -> Path:
+        return self.workspace_dir / ".nextflow"
+
+    @property
     def weblog_config_path(self) -> Path:
-        return self.workspace_dir / ".nextflow" / "weblog.config"
+        return self.nextflow_dir / "weblog.config"
 
     @property
     def results_base_dir(self) -> Path:

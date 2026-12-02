@@ -46,10 +46,10 @@ export interface ExperimentConfig {
   macs2_broad: boolean;
   macs2_broad_cutoff: number;
 
-  homer_narrow_style: "factor" | "histone";
+  homer_narrow_style: string;
   homer_narrow_fold: number;
   homer_narrow_local_fold: number | null;
-  homer_broad_style: "factor" | "histone";
+  homer_broad_style: string;
   homer_broad_fold: number;
   homer_broad_local_fold: number | null;
   homer_broad_min_dist: number | null;
@@ -248,6 +248,12 @@ export interface PipelineStatusResponse {
   tasks: TaskRecord[];
   start_time: number | null;
   end_time: number | null;
+}
+
+export interface PipelineResetResponse {
+  status: string;
+  deleted: string[];
+  workspace: string;
 }
 
 export interface ResultFileItem {

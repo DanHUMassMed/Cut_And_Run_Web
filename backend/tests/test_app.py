@@ -205,6 +205,20 @@ def test_resource_limits_validation_rejects_injection_and_zero() -> None:
         ExperimentConfigModel(experiment="exp_ok", resource_time="0.h")
 
 
+def test_custom_homer_styles_roundtrip() -> None:
+    model = ExperimentConfigModel(
+        experiment="exp_custom_homer",
+        homer_narrow_style="dnase",
+        homer_broad_style="groseq",
+    )
+    serialized = serialize_experiment_config(model)
+    reparsed = parse_experiment_config(serialized)
+    assert reparsed.homer_narrow_style == "dnase"
+    assert reparsed.homer_broad_style == "groseq"
+    assert reparsed.to_sections().homer.homer_narrow_style == "dnase"
+    assert reparsed.to_sections().homer.homer_broad_style == "groseq"
+
+
 def test_roundtrip_serialization() -> None:
     model = parse_experiment_config(SAMPLE_CONFIG)
     serialized = serialize_experiment_config(model)
@@ -561,4 +575,47 @@ def test_built_react_spa_served_from_single_port(tmp_path: Path) -> None:
     assert len(assets) >= 1
     asset_resp = client.get(f"/assets/{assets[0].name}")
     assert asset_resp.status_code == 200
+
+
+def test_pipeline_reset_deletes_work_and_nextflow_dirs(tmp_path: Path) -> None:
+    settings = make_test_settings(tmp_path)
+    settings.config_path.write_text(SAMPLE_CONFIG, encoding="utf-8")
+    settings.run_sh_path.write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+
+    # Populate work/ and .nextflow/ directories plus an unrelated results file
+    work_subdir = settings.work_dir / "ab" / "123456"
+    work_subdir.mkdir(parents=True)
+    (work_subdir / ".command.sh").write_text("echo hi\n", encoding="utf-8")
+
+    nf_cache = settings.nextflow_dir / "cache"
+    nf_cache.mkdir(parents=True)
+    (nf_cache / "index").write_text("cached", encoding="utf-8")
+
+    keep_file = settings.workspace_dir / "keep.txt"
+    keep_file.write_text("preserve me", encoding="utf-8")
+
+    app = create_app(settings=settings, runner=FakeRunner())
+    with TestClient(app) as client:
+        # Reset deletes work and .nextflow and resets tracker state
+        resp = client.post("/api/pipeline/reset")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "reset"
+        assert set(data["deleted"]) == {"work", ".nextflow"}
+        assert not settings.work_dir.exists()
+        assert not settings.nextflow_dir.exists()
+        assert keep_file.exists()
+        assert settings.config_path.exists()
+
+        # Idempotent when directories are already absent
+        resp_again = client.post("/api/pipeline/reset")
+        assert resp_again.status_code == 200
+        assert resp_again.json()["deleted"] == []
+
+        # Refused with 409 while pipeline is running
+        assert client.post("/api/pipeline/start", json={"resume": True}).status_code == 200
+        conflict = client.post("/api/pipeline/reset")
+        assert conflict.status_code == 409
+        assert "active" in conflict.json()["detail"].lower()
+
 

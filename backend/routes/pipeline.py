@@ -48,6 +48,19 @@ async def stop_pipeline(service: PipelineServiceDep) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+@router.post("/api/pipeline/reset")
+async def reset_pipeline(service: PipelineServiceDep) -> dict[str, Any]:
+    try:
+        return await service.reset()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to delete pipeline directories: {exc}",
+        ) from exc
+
+
 @router.post("/api/pipeline/webhook")
 async def receive_pipeline_webhook(
     payload: dict[str, Any],

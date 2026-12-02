@@ -3,6 +3,7 @@ import {
   Accordion,
   AccordionDetails,
   AccordionSummary,
+  Autocomplete,
   Box,
   Button,
   Chip,
@@ -10,6 +11,7 @@ import {
   FormControlLabel,
   Grid2 as Grid,
   InputAdornment,
+  Link,
   MenuItem,
   Stack,
   Switch,
@@ -19,9 +21,13 @@ import {
   Typography,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
 import UnfoldLessIcon from "@mui/icons-material/UnfoldLess";
 import type { ExperimentConfig } from "../../types/api";
+
+const HOMER_NARROW_STYLE_OPTIONS = ["factor", "histone"] as const;
+const HOMER_BROAD_STYLE_OPTIONS = ["histone", "factor"] as const;
 
 export function parseNumericInput(
   raw: string,
@@ -243,9 +249,29 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
             </Grid>
 
             <Divider />
-            <Typography variant="subtitle2" color="primary">
-              MACS2 Settings
-            </Typography>
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              flexWrap="wrap"
+              gap={1}
+            >
+              <Typography variant="subtitle2" color="primary">
+                MACS2 Settings
+              </Typography>
+              <Link
+                href="https://pypi.org/project/MACS2/"
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="caption"
+                underline="hover"
+                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+                aria-label="MACS2 parameter documentation (opens in a new tab)"
+              >
+                MACS2 Parameter Help
+                <OpenInNewIcon sx={{ fontSize: 14 }} />
+              </Link>
+            </Stack>
             <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 3 }}>
                 <TextField
@@ -327,23 +353,66 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
             </Grid>
 
             <Divider />
-            <Typography variant="subtitle2" color="primary">
-              HOMER findPeaks &amp; annotatePeaks Settings
-            </Typography>
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              flexWrap="wrap"
+              gap={1}
+            >
+              <Typography variant="subtitle2" color="primary">
+                HOMER findPeaks &amp; annotatePeaks Settings
+              </Typography>
+              <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
+                <Link
+                  href="http://homer.ucsd.edu/homer/ngs/peaks.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="caption"
+                  underline="hover"
+                  sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+                  aria-label="HOMER findPeaks documentation (opens in a new tab)"
+                >
+                  HOMER findPeaks Help
+                  <OpenInNewIcon sx={{ fontSize: 14 }} />
+                </Link>
+                <Link
+                  href="http://homer.ucsd.edu/homer/ngs/annotation.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="caption"
+                  underline="hover"
+                  sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+                  aria-label="HOMER annotatePeaks documentation (opens in a new tab)"
+                >
+                  HOMER annotatePeaks Help
+                  <OpenInNewIcon sx={{ fontSize: 14 }} />
+                </Link>
+              </Stack>
+            </Stack>
             <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 3 }}>
-                <TextField
-                  select
-                  label="Narrow Style (homer_narrow_style)"
-                  fullWidth
+                <Autocomplete
+                  freeSolo
+                  forcePopupIcon
+                  disableClearable
+                  options={HOMER_NARROW_STYLE_OPTIONS}
                   value={config.homer_narrow_style}
-                  onChange={(e) =>
-                    onUpdateField("homer_narrow_style", e.target.value as "factor" | "histone")
-                  }
-                >
-                  <MenuItem value="factor">factor</MenuItem>
-                  <MenuItem value="histone">histone</MenuItem>
-                </TextField>
+                  inputValue={config.homer_narrow_style}
+                  onChange={(_, newValue) => {
+                    onUpdateField("homer_narrow_style", newValue);
+                  }}
+                  onInputChange={(_, newInputValue) => {
+                    onUpdateField("homer_narrow_style", newInputValue);
+                  }}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="Narrow Style (homer_narrow_style)"
+                      fullWidth
+                    />
+                  )}
+                />
               </Grid>
               <Grid size={{ xs: 12, sm: 3 }}>
                 <NumericField
@@ -370,18 +439,27 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                 />
               </Grid>
               <Grid size={{ xs: 12, sm: 3 }}>
-                <TextField
-                  select
-                  label="Broad Style (homer_broad_style)"
-                  fullWidth
+                <Autocomplete
+                  freeSolo
+                  forcePopupIcon
+                  disableClearable
+                  options={HOMER_BROAD_STYLE_OPTIONS}
                   value={config.homer_broad_style}
-                  onChange={(e) =>
-                    onUpdateField("homer_broad_style", e.target.value as "factor" | "histone")
-                  }
-                >
-                  <MenuItem value="histone">histone</MenuItem>
-                  <MenuItem value="factor">factor</MenuItem>
-                </TextField>
+                  inputValue={config.homer_broad_style}
+                  onChange={(_, newValue) => {
+                    onUpdateField("homer_broad_style", newValue);
+                  }}
+                  onInputChange={(_, newInputValue) => {
+                    onUpdateField("homer_broad_style", newInputValue);
+                  }}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="Broad Style (homer_broad_style)"
+                      fullWidth
+                    />
+                  )}
+                />
               </Grid>
               <Grid size={{ xs: 12, sm: 3 }}>
                 <NumericField
