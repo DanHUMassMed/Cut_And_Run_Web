@@ -168,7 +168,7 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
           >
             <Box>
               <Typography variant="h6">
-                4. Peak Calling &amp; Merging Parameters (MACS2 &amp; HOMER)
+                4. Peak Calling, Filtering &amp; Merging Parameters (MACS2, HOMER, SEACR &amp; epic2)
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 Parameters dispatched per sample via <code>peak_mode</code> (&lsquo;narrow&rsquo; vs
@@ -183,7 +183,7 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                 variant="outlined"
               />
               <Chip
-                label={`Format: ${config.macs2_format}`}
+                label={`Filter: ${config.run_filter_peaks ? "ON" : "OFF"}`}
                 size="small"
                 variant="outlined"
               />
@@ -199,10 +199,10 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
           <Divider sx={{ mb: 2.5 }} />
           <Stack spacing={3}>
             <Grid container spacing={2} alignItems="center">
-              <Grid size={{ xs: 12, sm: 4 }}>
+              <Grid size={{ xs: 12, sm: 5 }}>
                 <Stack spacing={0.5}>
                   <Typography variant="caption" color="text.secondary">
-                    Active Peak Caller for Merging (Step b)
+                    Active Peak Caller for Merging (Step d)
                   </Typography>
                   <ToggleButtonGroup
                     size="small"
@@ -210,17 +210,19 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                     color="primary"
                     fullWidth
                     value={config.active_peak_caller}
-                    onChange={(_, val: "macs2" | "homer" | null) => {
+                    onChange={(_, val: "macs2" | "homer" | "seacr" | "epic2" | null) => {
                       if (val) onUpdateField("active_peak_caller", val);
                     }}
                     aria-label="Active Peak Caller for Merging"
                   >
                     <ToggleButton value="macs2">MACS2</ToggleButton>
                     <ToggleButton value="homer">HOMER</ToggleButton>
+                    <ToggleButton value="seacr">SEACR</ToggleButton>
+                    <ToggleButton value="epic2">epic2</ToggleButton>
                   </ToggleButtonGroup>
                 </Stack>
               </Grid>
-              <Grid size={{ xs: 12, sm: 4 }}>
+              <Grid size={{ xs: 12, sm: 3 }}>
                 <NumericField
                   label="Min Replicate Overlap (min_replicate_overlap)"
                   value={config.min_replicate_overlap}
@@ -245,6 +247,39 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                   <MenuItem value="small">small</MenuItem>
                   <MenuItem value="large">large</MenuItem>
                 </TextField>
+              </Grid>
+            </Grid>
+
+            <Divider />
+            <Typography variant="subtitle2" color="primary">
+              Peak Filtering (Step c — chrM &amp; Blacklist)
+            </Typography>
+            <Grid container spacing={2} alignItems="flex-start">
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={config.filter_chrm}
+                      onChange={(e) => onUpdateField("filter_chrm", e.target.checked)}
+                    />
+                  }
+                  label="Filter Mitochondrial Peaks (filter_chrm)"
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 8 }}>
+                <TextField
+                  label="Blacklist BED Path (blacklist_bed)"
+                  fullWidth
+                  value={config.blacklist_bed ?? ""}
+                  placeholder="Leave blank to set null (skip blacklist intersection)"
+                  onChange={(e) =>
+                    onUpdateField(
+                      "blacklist_bed",
+                      e.target.value.trim() === "" ? null : e.target.value
+                    )
+                  }
+                  helperText="Blank sets null (skip blacklist). Default: ${projectDir}/assets/ce11-blacklist.v2.bed"
+                />
               </Grid>
             </Grid>
 
@@ -465,14 +500,15 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                 <NumericField
                   label="Broad Fold -F (homer_broad_fold)"
                   value={config.homer_broad_fold}
-                  fallback={1.5}
-                  onChange={(v) => onUpdateField("homer_broad_fold", v ?? 1.5)}
+                  fallback={3.0}
+                  onChange={(v) => onUpdateField("homer_broad_fold", v ?? 3.0)}
                 />
               </Grid>
               <Grid size={{ xs: 12, sm: 3 }}>
                 <NumericField
                   label="Broad Local Fold -L (homer_broad_local_fold)"
                   value={config.homer_broad_local_fold}
+                  fallback={1.5}
                   allowNull
                   onChange={(v) => onUpdateField("homer_broad_local_fold", v)}
                 />
@@ -484,6 +520,180 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                   allowNull
                   unitAdornment="bp"
                   onChange={(v) => onUpdateField("homer_broad_min_dist", v)}
+                />
+              </Grid>
+            </Grid>
+
+            <Divider />
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              flexWrap="wrap"
+              gap={1}
+            >
+              <Typography variant="subtitle2" color="primary">
+                SEACR Settings
+              </Typography>
+              <Link
+                href="https://github.com/FredHutch/SEACR"
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="caption"
+                underline="hover"
+                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+                aria-label="SEACR parameter documentation (opens in a new tab)"
+              >
+                SEACR Parameter Help
+                <OpenInNewIcon sx={{ fontSize: 14 }} />
+              </Link>
+            </Stack>
+            <Grid container spacing={2}>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <NumericField
+                  label="Threshold (seacr_threshold)"
+                  value={config.seacr_threshold}
+                  fallback={0.01}
+                  helperText="Top-fraction threshold when running control-free"
+                  onChange={(v) => onUpdateField("seacr_threshold", v ?? 0.01)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <TextField
+                  select
+                  label="Normalization (seacr_norm)"
+                  fullWidth
+                  value={config.seacr_norm}
+                  helperText="Forced to 'non' without IgG control"
+                  onChange={(e) =>
+                    onUpdateField("seacr_norm", e.target.value as "norm" | "non")
+                  }
+                >
+                  <MenuItem value="norm">norm</MenuItem>
+                  <MenuItem value="non">non</MenuItem>
+                </TextField>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <TextField
+                  select
+                  label="Narrow Mode (seacr_narrow_mode)"
+                  fullWidth
+                  value={config.seacr_narrow_mode}
+                  onChange={(e) =>
+                    onUpdateField(
+                      "seacr_narrow_mode",
+                      e.target.value as "stringent" | "relaxed"
+                    )
+                  }
+                >
+                  <MenuItem value="stringent">stringent</MenuItem>
+                  <MenuItem value="relaxed">relaxed</MenuItem>
+                </TextField>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <TextField
+                  select
+                  label="Broad Mode (seacr_broad_mode)"
+                  fullWidth
+                  value={config.seacr_broad_mode}
+                  onChange={(e) =>
+                    onUpdateField(
+                      "seacr_broad_mode",
+                      e.target.value as "stringent" | "relaxed"
+                    )
+                  }
+                >
+                  <MenuItem value="relaxed">relaxed</MenuItem>
+                  <MenuItem value="stringent">stringent</MenuItem>
+                </TextField>
+              </Grid>
+            </Grid>
+
+            <Divider />
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              flexWrap="wrap"
+              gap={1}
+            >
+              <Typography variant="subtitle2" color="primary">
+                epic2 Settings
+              </Typography>
+              <Link
+                href="https://github.com/biocore-ntnu/epic2"
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="caption"
+                underline="hover"
+                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+                aria-label="epic2 parameter documentation (opens in a new tab)"
+              >
+                epic2 Parameter Help
+                <OpenInNewIcon sx={{ fontSize: 14 }} />
+              </Link>
+            </Stack>
+            <Grid container spacing={2} alignItems="flex-start">
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={config.epic2_guess_bampe}
+                      onChange={(e) => onUpdateField("epic2_guess_bampe", e.target.checked)}
+                    />
+                  }
+                  label="Infer BAMPE Fragments (epic2_guess_bampe)"
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <NumericField
+                  label="Effective Genome Fraction (epic2_effective_genome_fraction)"
+                  value={config.epic2_effective_genome_fraction}
+                  fallback={0.95}
+                  helperText="Uniquely mappable genome fraction (~0.95 for ce11)"
+                  onChange={(v) => onUpdateField("epic2_effective_genome_fraction", v ?? 0.95)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <NumericField
+                  label="FDR Cutoff (epic2_fdr)"
+                  value={config.epic2_fdr}
+                  fallback={0.05}
+                  onChange={(v) => onUpdateField("epic2_fdr", v ?? 0.05)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <NumericField
+                  label="Narrow Bin Size (epic2_narrow_bin_size)"
+                  value={config.epic2_narrow_bin_size}
+                  fallback={200}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("epic2_narrow_bin_size", v ?? 200)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <NumericField
+                  label="Narrow Gaps Allowed (epic2_narrow_gaps_allowed)"
+                  value={config.epic2_narrow_gaps_allowed}
+                  fallback={1}
+                  onChange={(v) => onUpdateField("epic2_narrow_gaps_allowed", v ?? 1)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <NumericField
+                  label="Broad Bin Size (epic2_broad_bin_size)"
+                  value={config.epic2_broad_bin_size}
+                  fallback={1000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("epic2_broad_bin_size", v ?? 1000)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <NumericField
+                  label="Broad Gaps Allowed (epic2_broad_gaps_allowed)"
+                  value={config.epic2_broad_gaps_allowed}
+                  fallback={3}
+                  onChange={(v) => onUpdateField("epic2_broad_gaps_allowed", v ?? 3)}
                 />
               </Grid>
             </Grid>
@@ -510,10 +720,11 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
           >
             <Box>
               <Typography variant="h6">
-                5. Downstream Plots &amp; Motif Discovery
+                5. Downstream Plots, Gene Metaplots, Motifs &amp; QC
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                deepTools heatmaps, HOMER/MEME motif discovery, and volcano plot thresholds
+                deepTools peak &amp; gene heatmaps, HOMER/MEME motifs, volcano thresholds, and QC
+                metrics
               </Typography>
             </Box>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
@@ -529,7 +740,7 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                 variant="outlined"
               />
               <Chip
-                label={`FDR: ${config.volcano_fdr_threshold}`}
+                label={`QC Cor: ${config.qc_cor_method}`}
                 size="small"
                 variant="outlined"
               />
@@ -540,12 +751,12 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
           <Divider sx={{ mb: 2.5 }} />
           <Stack spacing={3}>
             <Typography variant="subtitle2" color="primary">
-              deepTools Metapeak &amp; Heatmap (Step d)
+              deepTools Peak Metaplots (Step g — Narrow Reference-Point &amp; Broad Scale-Regions)
             </Typography>
             <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 3 }}>
                 <NumericField
-                  label="Upstream (metapeak_upstream)"
+                  label="Narrow Upstream (metapeak_upstream)"
                   value={config.metapeak_upstream}
                   fallback={2000}
                   unitAdornment="bp"
@@ -554,7 +765,7 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
               </Grid>
               <Grid size={{ xs: 12, sm: 3 }}>
                 <NumericField
-                  label="Downstream (metapeak_downstream)"
+                  label="Narrow Downstream (metapeak_downstream)"
                   value={config.metapeak_downstream}
                   fallback={2000}
                   unitAdornment="bp"
@@ -585,11 +796,102 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                   onChange={(e) => onUpdateField("heatmap_interpolation", e.target.value)}
                 />
               </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <NumericField
+                  label="Broad Upstream (metapeak_broad_upstream)"
+                  value={config.metapeak_broad_upstream}
+                  fallback={2000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("metapeak_broad_upstream", v ?? 2000)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <NumericField
+                  label="Broad Downstream (metapeak_broad_downstream)"
+                  value={config.metapeak_broad_downstream}
+                  fallback={2000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("metapeak_broad_downstream", v ?? 2000)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <NumericField
+                  label="Broad Body Length (metapeak_broad_body_length)"
+                  value={config.metapeak_broad_body_length}
+                  fallback={3000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("metapeak_broad_body_length", v ?? 3000)}
+                />
+              </Grid>
             </Grid>
 
             <Divider />
             <Typography variant="subtitle2" color="primary">
-              Motif Discovery &amp; Volcano Plot Thresholds (Step d)
+              deepTools Gene-Level Metaplots (Step g-2 — TSS &amp; Gene-Body)
+            </Typography>
+            <Grid container spacing={2}>
+              <Grid size={{ xs: 12 }}>
+                <TextField
+                  label="Gene Annotation BED (gene_bed)"
+                  fullWidth
+                  value={config.gene_bed ?? ""}
+                  placeholder="Leave blank to auto-derive from HOMER <genome>.rna"
+                  onChange={(e) =>
+                    onUpdateField("gene_bed", e.target.value.trim() === "" ? null : e.target.value)
+                  }
+                  helperText="Leave blank (null) to auto-derive gene BED from HOMER <genome>.rna"
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <NumericField
+                  label="TSS Upstream (gene_tss_upstream)"
+                  value={config.gene_tss_upstream}
+                  fallback={2000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("gene_tss_upstream", v ?? 2000)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <NumericField
+                  label="TSS Downstream (gene_tss_downstream)"
+                  value={config.gene_tss_downstream}
+                  fallback={2000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("gene_tss_downstream", v ?? 2000)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <NumericField
+                  label="Gene Body Length (gene_body_length)"
+                  value={config.gene_body_length}
+                  fallback={3000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("gene_body_length", v ?? 3000)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <NumericField
+                  label="Gene Body Upstream (gene_body_upstream)"
+                  value={config.gene_body_upstream}
+                  fallback={2000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("gene_body_upstream", v ?? 2000)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <NumericField
+                  label="Gene Body Downstream (gene_body_downstream)"
+                  value={config.gene_body_downstream}
+                  fallback={2000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("gene_body_downstream", v ?? 2000)}
+                />
+              </Grid>
+            </Grid>
+
+            <Divider />
+            <Typography variant="subtitle2" color="primary">
+              Motif Discovery (Step h — HOMER &amp; MEME STREME)
             </Typography>
             <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 3 }}>
@@ -626,6 +928,13 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                   onChange={(v) => onUpdateField("meme_streme_nmotifs", v ?? 20)}
                 />
               </Grid>
+            </Grid>
+
+            <Divider />
+            <Typography variant="subtitle2" color="primary">
+              Summary Plots &amp; deepTools QC (Step i)
+            </Typography>
+            <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 4 }}>
                 <NumericField
                   label="Volcano FDR Threshold"
@@ -648,6 +957,46 @@ export const AdvancedParamsAccordion: React.FC<AdvancedParamsAccordionProps> = (
                   value={config.volcano_top_n_labels}
                   fallback={0}
                   onChange={(v) => onUpdateField("volcano_top_n_labels", v ?? 0)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <NumericField
+                  label="QC Bin Size (qc_bin_size)"
+                  value={config.qc_bin_size}
+                  fallback={5000}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("qc_bin_size", v ?? 5000)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <TextField
+                  select
+                  label="Correlation Method (qc_cor_method)"
+                  fullWidth
+                  value={config.qc_cor_method}
+                  onChange={(e) =>
+                    onUpdateField("qc_cor_method", e.target.value as "spearman" | "pearson")
+                  }
+                >
+                  <MenuItem value="spearman">spearman</MenuItem>
+                  <MenuItem value="pearson">pearson</MenuItem>
+                </TextField>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <NumericField
+                  label="Fingerprint Bin Size (fingerprint_bin_size)"
+                  value={config.fingerprint_bin_size}
+                  fallback={500}
+                  unitAdornment="bp"
+                  onChange={(v) => onUpdateField("fingerprint_bin_size", v ?? 500)}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
+                <NumericField
+                  label="Fingerprint Samples (fingerprint_num_samples)"
+                  value={config.fingerprint_num_samples}
+                  fallback={500000}
+                  onChange={(v) => onUpdateField("fingerprint_num_samples", v ?? 500000)}
                 />
               </Grid>
             </Grid>

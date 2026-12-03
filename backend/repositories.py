@@ -119,15 +119,29 @@ class FileSamplesheetRepository:
     def save(self, rows: list[dict[str, Any]]) -> int:
         path = self._settings.samplesheet_path
         path.parent.mkdir(parents=True, exist_ok=True)
+        existing_has_batch = False
         if path.exists():
+            existing_text = path.read_text(encoding="utf-8")
             bak_path = path.with_suffix(".csv.bak")
-            bak_path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+            bak_path.write_text(existing_text, encoding="utf-8")
+            first_line = next((line for line in existing_text.splitlines() if line.strip()), "")
+            existing_headers = [col.lstrip("\ufeff").strip().lower() for col in first_line.split(",")]
+            existing_has_batch = "batch" in existing_headers
+
+        incoming_has_batch = any(
+            str(row.get("batch", "") or "").strip() for row in rows
+        )
+        fieldnames = (
+            [*SAMPLESHEET_FIELDNAMES, "batch"]
+            if (incoming_has_batch or existing_has_batch)
+            else list(SAMPLESHEET_FIELDNAMES)
+        )
 
         with open(path, mode="w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=SAMPLESHEET_FIELDNAMES)
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
             writer.writeheader()
             for row in rows:
-                cleaned = {key: row.get(key, "") for key in SAMPLESHEET_FIELDNAMES}
+                cleaned = {key: row.get(key, "") if row.get(key, "") is not None else "" for key in fieldnames}
                 writer.writerow(cleaned)
         return len(rows)
 

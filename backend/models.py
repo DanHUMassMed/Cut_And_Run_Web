@@ -63,16 +63,21 @@ class PathSettings(BaseModel):
     input_dir: str = ""
     active_bigwig_dir: str = "07_homer/ucsc_bw"
     bigwig_source: Literal["deepTools", "UCSC"] = "UCSC"
+    bigwig_norm_label: str | None = None
     outdir: str = "${launchDir}/results/${params.experiment}"
     samplesheet: str = "${launchDir}/config/samplesheet.csv"
+    reuse_from: str | None = None
 
 
 class StepToggles(BaseModel):
     """Boolean switches for individual Nextflow pipeline stages."""
 
     run_macs2_callpeak: bool = True
-    run_homer_findpeaks: bool = True
-    use_igg_control: bool = True
+    run_homer_findpeaks: bool = False
+    run_seacr_callpeak: bool = False
+    run_epic2_callpeak: bool = False
+    run_filter_peaks: bool = True
+    use_igg_control: bool = False
     run_merge_replicate_peaks: bool = True
     run_merge_master_peaks: bool = True
     run_homer_annotatepeaks: bool = True
@@ -83,10 +88,17 @@ class StepToggles(BaseModel):
     run_summary_plots: bool = True
 
 
+class PeakFilteringSettings(BaseModel):
+    """Mitochondrial chromosome and genomic blacklist peak filtering settings."""
+
+    filter_chrm: bool = True
+    blacklist_bed: str | None = "${projectDir}/assets/ce11-blacklist.v2.bed"
+
+
 class PeakMergingSettings(BaseModel):
     """Replicate/master peak merging settings."""
 
-    active_peak_caller: Literal["macs2", "homer"] = "macs2"
+    active_peak_caller: Literal["macs2", "homer", "seacr", "epic2"] = "macs2"
     min_replicate_overlap: int = Field(default=2, ge=1, le=100)
 
 
@@ -122,11 +134,32 @@ class HomerSettings(BaseModel):
     homer_narrow_fold: float = Field(default=2.0, gt=0.0)
     homer_narrow_local_fold: float | None = Field(default=3.0, ge=0.0)
     homer_broad_style: str = "histone"
-    homer_broad_fold: float = Field(default=1.5, gt=0.0)
-    homer_broad_local_fold: float | None = Field(default=1.0, ge=0.0)
+    homer_broad_fold: float = Field(default=3.0, gt=0.0)
+    homer_broad_local_fold: float | None = Field(default=1.5, ge=0.0)
     homer_broad_min_dist: int | None = Field(default=1000, ge=0)
     homer_peak_style: Literal["factor", "histone"] = "factor"
     annotatepeaks_size: str = "given"
+
+
+class SeacrSettings(BaseModel):
+    """SEACR sparse bedGraph peak calling parameters."""
+
+    seacr_threshold: float = Field(default=0.01, gt=0.0, le=1.0)
+    seacr_norm: Literal["norm", "non"] = "norm"
+    seacr_narrow_mode: Literal["stringent", "relaxed"] = "stringent"
+    seacr_broad_mode: Literal["stringent", "relaxed"] = "relaxed"
+
+
+class Epic2Settings(BaseModel):
+    """epic2 SICER-based broad-domain peak calling parameters."""
+
+    epic2_guess_bampe: bool = True
+    epic2_effective_genome_fraction: float = Field(default=0.95, gt=0.0, le=1.0)
+    epic2_narrow_bin_size: int = Field(default=200, ge=1)
+    epic2_narrow_gaps_allowed: int = Field(default=1, ge=0)
+    epic2_broad_bin_size: int = Field(default=1000, ge=1)
+    epic2_broad_gaps_allowed: int = Field(default=3, ge=0)
+    epic2_fdr: float = Field(default=0.05, gt=0.0, le=1.0)
 
 
 class MetapeakSettings(BaseModel):
@@ -135,8 +168,22 @@ class MetapeakSettings(BaseModel):
     metapeak_upstream: int = Field(default=2000, ge=0)
     metapeak_downstream: int = Field(default=2000, ge=0)
     metapeak_reference_point: str = "center"
+    metapeak_broad_upstream: int = Field(default=2000, ge=0)
+    metapeak_broad_downstream: int = Field(default=2000, ge=0)
+    metapeak_broad_body_length: int = Field(default=3000, ge=1)
     heatmap_colormap: str = "inferno"
     heatmap_interpolation: str = "nearest"
+
+
+class GeneMetaplotSettings(BaseModel):
+    """deepTools gene-level TSS and gene-body metaplot parameters."""
+
+    gene_bed: str | None = None
+    gene_tss_upstream: int = Field(default=2000, ge=0)
+    gene_tss_downstream: int = Field(default=2000, ge=0)
+    gene_body_upstream: int = Field(default=2000, ge=0)
+    gene_body_downstream: int = Field(default=2000, ge=0)
+    gene_body_length: int = Field(default=3000, ge=1)
 
 
 class MotifSettings(BaseModel):
@@ -149,11 +196,15 @@ class MotifSettings(BaseModel):
 
 
 class SummaryPlotSettings(BaseModel):
-    """Volcano plot and automated QC cutoff settings."""
+    """Volcano plot and automated deepTools QC cutoff settings."""
 
     volcano_fdr_threshold: float = Field(default=0.05, gt=0.0, le=1.0)
     volcano_log2fc_threshold: float = Field(default=1.0, ge=0.0)
     volcano_top_n_labels: int = Field(default=12, ge=0, le=500)
+    qc_bin_size: int = Field(default=5000, ge=1)
+    qc_cor_method: Literal["spearman", "pearson"] = "spearman"
+    fingerprint_bin_size: int = Field(default=500, ge=1)
+    fingerprint_num_samples: int = Field(default=500000, ge=1)
 
 
 class _ResourceLimitsFields(BaseModel):
@@ -195,14 +246,19 @@ class ConfigSections(BaseModel):
 
     paths: PathSettings
     toggles: StepToggles
+    filtering: PeakFilteringSettings
     merging: PeakMergingSettings
     resources: ResourceLimitsSettings
     reference: ReferenceSettings
     macs2: Macs2Settings
     homer: HomerSettings
+    seacr: SeacrSettings
+    epic2: Epic2Settings
     metapeak: MetapeakSettings
+    gene_metaplot: GeneMetaplotSettings
     motifs: MotifSettings
     summary_plots: SummaryPlotSettings
+    allow_unreplicated_diff: bool = False
     diff_contrasts: list[ContrastModel] = Field(default_factory=list)
 
 
@@ -221,13 +277,18 @@ class ExperimentConfigModel(_ResourceLimitsFields):
     input_dir: str = ""
     active_bigwig_dir: str = "07_homer/ucsc_bw"
     bigwig_source: Literal["deepTools", "UCSC"] = "UCSC"
+    bigwig_norm_label: str | None = None
     outdir: str = "${launchDir}/results/${params.experiment}"
     samplesheet: str = "${launchDir}/config/samplesheet.csv"
+    reuse_from: str | None = None
 
     # Step Toggles
     run_macs2_callpeak: bool = True
-    run_homer_findpeaks: bool = True
-    use_igg_control: bool = True
+    run_homer_findpeaks: bool = False
+    run_seacr_callpeak: bool = False
+    run_epic2_callpeak: bool = False
+    run_filter_peaks: bool = True
+    use_igg_control: bool = False
     run_merge_replicate_peaks: bool = True
     run_merge_master_peaks: bool = True
     run_homer_annotatepeaks: bool = True
@@ -237,8 +298,12 @@ class ExperimentConfigModel(_ResourceLimitsFields):
     run_meme_streme: bool = True
     run_summary_plots: bool = True
 
+    # Peak Filtering Settings
+    filter_chrm: bool = True
+    blacklist_bed: str | None = "${projectDir}/assets/ce11-blacklist.v2.bed"
+
     # Peak Merging Settings
-    active_peak_caller: Literal["macs2", "homer"] = "macs2"
+    active_peak_caller: Literal["macs2", "homer", "seacr", "epic2"] = "macs2"
     min_replicate_overlap: int = Field(default=2, ge=1, le=100)
 
     # Tool Parameters
@@ -263,19 +328,43 @@ class ExperimentConfigModel(_ResourceLimitsFields):
     homer_narrow_fold: float = Field(default=2.0, gt=0.0)
     homer_narrow_local_fold: float | None = Field(default=3.0, ge=0.0)
     homer_broad_style: str = "histone"
-    homer_broad_fold: float = Field(default=1.5, gt=0.0)
-    homer_broad_local_fold: float | None = Field(default=1.0, ge=0.0)
+    homer_broad_fold: float = Field(default=3.0, gt=0.0)
+    homer_broad_local_fold: float | None = Field(default=1.5, ge=0.0)
     homer_broad_min_dist: int | None = Field(default=1000, ge=0)
     homer_peak_style: Literal["factor", "histone"] = "factor"
     annotatepeaks_size: str = "given"
 
+    seacr_threshold: float = Field(default=0.01, gt=0.0, le=1.0)
+    seacr_norm: Literal["norm", "non"] = "norm"
+    seacr_narrow_mode: Literal["stringent", "relaxed"] = "stringent"
+    seacr_broad_mode: Literal["stringent", "relaxed"] = "relaxed"
+
+    epic2_guess_bampe: bool = True
+    epic2_effective_genome_fraction: float = Field(default=0.95, gt=0.0, le=1.0)
+    epic2_narrow_bin_size: int = Field(default=200, ge=1)
+    epic2_narrow_gaps_allowed: int = Field(default=1, ge=0)
+    epic2_broad_bin_size: int = Field(default=1000, ge=1)
+    epic2_broad_gaps_allowed: int = Field(default=3, ge=0)
+    epic2_fdr: float = Field(default=0.05, gt=0.0, le=1.0)
+
+    allow_unreplicated_diff: bool = False
     diff_contrasts: list[ContrastModel] = Field(default_factory=list)
 
     metapeak_upstream: int = Field(default=2000, ge=0)
     metapeak_downstream: int = Field(default=2000, ge=0)
     metapeak_reference_point: str = "center"
+    metapeak_broad_upstream: int = Field(default=2000, ge=0)
+    metapeak_broad_downstream: int = Field(default=2000, ge=0)
+    metapeak_broad_body_length: int = Field(default=3000, ge=1)
     heatmap_colormap: str = "inferno"
     heatmap_interpolation: str = "nearest"
+
+    gene_bed: str | None = None
+    gene_tss_upstream: int = Field(default=2000, ge=0)
+    gene_tss_downstream: int = Field(default=2000, ge=0)
+    gene_body_upstream: int = Field(default=2000, ge=0)
+    gene_body_downstream: int = Field(default=2000, ge=0)
+    gene_body_length: int = Field(default=3000, ge=1)
 
     homer_motif_size: str = "100"
     meme_slop_left: int = Field(default=50, ge=0)
@@ -285,6 +374,10 @@ class ExperimentConfigModel(_ResourceLimitsFields):
     volcano_fdr_threshold: float = Field(default=0.05, gt=0.0, le=1.0)
     volcano_log2fc_threshold: float = Field(default=1.0, ge=0.0)
     volcano_top_n_labels: int = Field(default=12, ge=0, le=500)
+    qc_bin_size: int = Field(default=5000, ge=1)
+    qc_cor_method: Literal["spearman", "pearson"] = "spearman"
+    fingerprint_bin_size: int = Field(default=500, ge=1)
+    fingerprint_num_samples: int = Field(default=500000, ge=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -312,14 +405,35 @@ class ExperimentConfigModel(_ResourceLimitsFields):
             )
         return cleaned
 
-    @field_validator("email")
+    @field_validator("email", mode="before")
     @classmethod
-    def validate_email_format(cls, value: str) -> str:
+    def validate_email_format(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("email must be a string or null")
         cleaned = value.strip()
         _reject_control_chars(cleaned, "email")
         if cleaned and not EMAIL_FORMAT_RE.match(cleaned):
             raise ValueError("email must be a valid email address")
         return cleaned
+
+    @field_validator("reuse_from", "bigwig_norm_label", "blacklist_bed", "gene_bed", mode="before")
+    @classmethod
+    def validate_nullable_safe_strings(cls, value: Any, info: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError(f"{info.field_name or 'field'} must be a string or null")
+        cleaned = _reject_control_chars(value.strip(), info.field_name or "string field")
+        return cleaned or None
+
+    @field_validator("macs2_scale_to", mode="before")
+    @classmethod
+    def normalize_nullable_scale_to(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator(
         "input_dir",
@@ -349,14 +463,19 @@ class ExperimentConfigModel(_ResourceLimitsFields):
         return ConfigSections(
             paths=PathSettings(**data),
             toggles=StepToggles(**data),
+            filtering=PeakFilteringSettings(**data),
             merging=PeakMergingSettings(**data),
             resources=ResourceLimitsSettings(**data),
             reference=ReferenceSettings(**data),
             macs2=Macs2Settings(**data),
             homer=HomerSettings(**data),
+            seacr=SeacrSettings(**data),
+            epic2=Epic2Settings(**data),
             metapeak=MetapeakSettings(**data),
+            gene_metaplot=GeneMetaplotSettings(**data),
             motifs=MotifSettings(**data),
             summary_plots=SummaryPlotSettings(**data),
+            allow_unreplicated_diff=self.allow_unreplicated_diff,
             diff_contrasts=self.diff_contrasts,
         )
 

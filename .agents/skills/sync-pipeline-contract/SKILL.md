@@ -32,7 +32,7 @@ For each added or modified parameter, follow `.agents/skills/add-config-paramete
 
 ## 4. Sync Preflight, Templates & Results Categories
 - `backend/services/preflight.py`: align input globs (BAM/BigWig/HOMER tag dirs), toggle fail-fast rules, and reference path checks using `.agents/skills/add-preflight-check/SKILL.md`.
-- `backend/services/template_manager.py`: align `DEFAULT_RUN_SH` and `default_ce11` metadata (note: `ensure_defaults()` will not overwrite an existing `~/.config/cutandrun_web/templates/default_ce11` on user machines).
+- `backend/services/template_manager.py`: align `DEFAULT_RUN_SH` and `default_ce11` metadata (`FileTemplateStore` refreshes `default_ce11` on startup).
 - `frontend/src/features/results/ResultsPage.tsx` (`CATEGORIES`) and `backend/repositories.py` (`RESULTS_GLOBS`): ensure newly published result folders and file extensions appear in the Results tab.
 
 ## 5. Tests & Verification Gate

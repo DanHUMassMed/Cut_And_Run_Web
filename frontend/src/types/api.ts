@@ -11,11 +11,16 @@ export interface ExperimentConfig {
   input_dir: string;
   active_bigwig_dir: string;
   bigwig_source: "deepTools" | "UCSC";
+  bigwig_norm_label: string | null;
   outdir: string;
   samplesheet: string;
+  reuse_from: string | null;
 
   run_macs2_callpeak: boolean;
   run_homer_findpeaks: boolean;
+  run_seacr_callpeak: boolean;
+  run_epic2_callpeak: boolean;
+  run_filter_peaks: boolean;
   use_igg_control: boolean;
   run_merge_replicate_peaks: boolean;
   run_merge_master_peaks: boolean;
@@ -26,7 +31,10 @@ export interface ExperimentConfig {
   run_meme_streme: boolean;
   run_summary_plots: boolean;
 
-  active_peak_caller: "macs2" | "homer";
+  filter_chrm: boolean;
+  blacklist_bed: string | null;
+
+  active_peak_caller: "macs2" | "homer" | "seacr" | "epic2";
   min_replicate_overlap: number;
 
   genome_name: string;
@@ -42,8 +50,8 @@ export interface ExperimentConfig {
   macs2_narrow_pvalue: number | null;
   macs2_narrow_qvalue: number;
   macs2_broad_qvalue: number;
-  macs2_qvalue: number;
-  macs2_broad: boolean;
+  macs2_qvalue?: number;
+  macs2_broad?: boolean;
   macs2_broad_cutoff: number;
 
   homer_narrow_style: string;
@@ -53,16 +61,40 @@ export interface ExperimentConfig {
   homer_broad_fold: number;
   homer_broad_local_fold: number | null;
   homer_broad_min_dist: number | null;
-  homer_peak_style: "factor" | "histone";
+  homer_peak_style?: "factor" | "histone";
   annotatepeaks_size: string;
 
+  seacr_threshold: number;
+  seacr_norm: "norm" | "non";
+  seacr_narrow_mode: "stringent" | "relaxed";
+  seacr_broad_mode: "stringent" | "relaxed";
+
+  epic2_guess_bampe: boolean;
+  epic2_effective_genome_fraction: number;
+  epic2_narrow_bin_size: number;
+  epic2_narrow_gaps_allowed: number;
+  epic2_broad_bin_size: number;
+  epic2_broad_gaps_allowed: number;
+  epic2_fdr: number;
+
+  allow_unreplicated_diff: boolean;
   diff_contrasts: ContrastItem[];
 
   metapeak_upstream: number;
   metapeak_downstream: number;
   metapeak_reference_point: string;
+  metapeak_broad_upstream: number;
+  metapeak_broad_downstream: number;
+  metapeak_broad_body_length: number;
   heatmap_colormap: string;
   heatmap_interpolation: string;
+
+  gene_bed: string | null;
+  gene_tss_upstream: number;
+  gene_tss_downstream: number;
+  gene_body_upstream: number;
+  gene_body_downstream: number;
+  gene_body_length: number;
 
   homer_motif_size: string;
   meme_slop_left: number;
@@ -72,6 +104,10 @@ export interface ExperimentConfig {
   volcano_fdr_threshold: number;
   volcano_log2fc_threshold: number;
   volcano_top_n_labels: number;
+  qc_bin_size: number;
+  qc_cor_method: "spearman" | "pearson";
+  fingerprint_bin_size: number;
+  fingerprint_num_samples: number;
 
   resource_cpus: number;
   resource_memory: string;
@@ -92,6 +128,7 @@ export interface SamplesheetRow {
   peak_mode: string;
   replicate: string;
   control_id: string;
+  batch?: string;
 }
 
 export interface SamplesheetResponse {

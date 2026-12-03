@@ -18,6 +18,16 @@ from backend.config_parser import (
     serialize_experiment_config,
 )
 from backend.services.pipeline_runner import SubprocessHandle
+from backend.services.preflight import (
+    ActivePeakCallerCheck,
+    BamFilesCheck,
+    BlacklistBedCheck,
+    GeneBedCheck,
+    PreflightContext,
+    ReuseFromCheck,
+    StepTogglesCheck,
+    UnreplicatedDiffCheck,
+)
 from backend.services.task_tracker import PROCESS_STREAM_RE, TaskTracker
 from backend.settings import WorkspaceSettings
 
@@ -617,5 +627,395 @@ def test_pipeline_reset_deletes_work_and_nextflow_dirs(tmp_path: Path) -> None:
         conflict = client.post("/api/pipeline/reset")
         assert conflict.status_code == 409
         assert "active" in conflict.json()["detail"].lower()
+
+
+EXAMPLE_RUN_CONFIG = """
+params {
+    email                          = "daniel.higgins@umassmed.edu"
+    experiment                     = "cut_run103026N"
+    input_dir                      = "/path/to/cut_run103026N"
+    outdir                         = "${launchDir}/results/${params.experiment}"
+    samplesheet                    = "${launchDir}/config/samplesheet.csv"
+    reuse_from                     = null
+
+    run_macs2_callpeak             = true
+    run_homer_findpeaks            = false
+    run_seacr_callpeak             = false
+    run_epic2_callpeak             = true
+    run_filter_peaks               = true
+    run_merge_replicate_peaks      = true
+    run_merge_master_peaks         = true
+    run_homer_annotatepeaks        = true
+    run_homer_diffpeaks            = true
+    run_deeptools_metapeak         = true
+    run_homer_findmotifs           = true
+    run_meme_streme                = true
+    run_summary_plots              = true
+
+    filter_chrm                    = true
+    blacklist_bed                  = "${projectDir}/assets/ce11-blacklist.v2.bed"
+
+    active_peak_caller             = 'seacr'
+    min_replicate_overlap          = 1
+
+    active_bigwig_dir              = "07_homer/ucsc_bw"
+    bigwig_norm_label              = null
+
+    use_igg_control                = false
+    macs2_scale_to                 = null
+
+    macs2_gsize                    = "ce"
+    macs2_format                   = "BAMPE"
+    macs2_nomodel                  = false
+    macs2_extsize                  = 147
+    macs2_narrow_pvalue            = 1e-5
+    macs2_narrow_qvalue            = 0.01
+    macs2_broad_qvalue             = 0.01
+    macs2_broad_cutoff             = 0.05
+
+    homer_narrow_style             = "factor"
+    homer_narrow_fold              = 2
+    homer_narrow_local_fold        = 3
+    homer_broad_style              = "histone"
+    homer_broad_fold               = 3
+    homer_broad_local_fold         = 1.5
+    homer_broad_min_dist           = 1000
+
+    seacr_threshold                = 0.01
+    seacr_norm                     = "norm"
+    seacr_narrow_mode              = "stringent"
+    seacr_broad_mode               = "relaxed"
+
+    epic2_guess_bampe              = true
+    epic2_effective_genome_fraction = 0.95
+    epic2_narrow_bin_size          = 200
+    epic2_narrow_gaps_allowed      = 1
+    epic2_broad_bin_size           = 1000
+    epic2_broad_gaps_allowed       = 3
+    epic2_fdr                      = 0.05
+
+    annotatepeaks_size             = "given"
+
+    allow_unreplicated_diff        = true
+    diff_contrasts                 = [
+        [ id: 'EV_INT_vs_N2_H3K4me3', treatment: 'EV_INT_H3K4me3', background: 'N2_H3K4me3', target: 'H3K4me3' ]
+    ]
+
+    metapeak_upstream              = 2000
+    metapeak_downstream            = 2000
+    metapeak_reference_point       = "center"
+    metapeak_broad_upstream        = 2500
+    metapeak_broad_downstream      = 2500
+    metapeak_broad_body_length     = 4000
+    heatmap_colormap               = "inferno"
+    heatmap_interpolation          = "nearest"
+
+    gene_bed                       = null
+    gene_tss_upstream              = 1500
+    gene_tss_downstream            = 1500
+    gene_body_upstream             = 1000
+    gene_body_downstream           = 1000
+    gene_body_length               = 3500
+
+    homer_motif_size               = "100"
+    meme_slop_left                 = 50
+    meme_slop_right                = 49
+    meme_streme_nmotifs            = 20
+
+    volcano_fdr_threshold          = 0.05
+    volcano_log2fc_threshold       = 1.0
+    volcano_top_n_labels           = 12
+    qc_bin_size                    = 5000
+    qc_cor_method                  = "pearson"
+    fingerprint_bin_size           = 500
+    fingerprint_num_samples        = 500000
+}
+
+process {
+    resourceLimits = [
+        cpus: 16,
+        memory: 128.GB,
+        time: 72.h
+    ]
+}
+"""
+
+
+def test_example_run_config_roundtrip_and_pipeline_parity() -> None:
+    model = parse_experiment_config(EXAMPLE_RUN_CONFIG)
+    assert model.active_peak_caller == "seacr"
+    assert model.run_seacr_callpeak is False
+    assert model.run_epic2_callpeak is True
+    assert model.run_filter_peaks is True
+    assert model.filter_chrm is True
+    assert model.blacklist_bed == "${projectDir}/assets/ce11-blacklist.v2.bed"
+    assert model.reuse_from is None
+    assert model.bigwig_norm_label is None
+    assert model.seacr_threshold == 0.01
+    assert model.seacr_norm == "norm"
+    assert model.seacr_narrow_mode == "stringent"
+    assert model.seacr_broad_mode == "relaxed"
+    assert model.epic2_guess_bampe is True
+    assert model.epic2_effective_genome_fraction == 0.95
+    assert model.epic2_narrow_bin_size == 200
+    assert model.epic2_narrow_gaps_allowed == 1
+    assert model.epic2_broad_bin_size == 1000
+    assert model.epic2_broad_gaps_allowed == 3
+    assert model.epic2_fdr == 0.05
+    assert model.allow_unreplicated_diff is True
+    assert model.metapeak_broad_upstream == 2500
+    assert model.metapeak_broad_downstream == 2500
+    assert model.metapeak_broad_body_length == 4000
+    assert model.gene_bed is None
+    assert model.gene_tss_upstream == 1500
+    assert model.gene_body_length == 3500
+    assert model.qc_bin_size == 5000
+    assert model.qc_cor_method == "pearson"
+    assert model.fingerprint_bin_size == 500
+    assert model.fingerprint_num_samples == 500000
+
+    serialized = serialize_experiment_config(model)
+    assert 'blacklist_bed                  = "${projectDir}/assets/ce11-blacklist.v2.bed"' in serialized
+    assert "reuse_from                     = null" in serialized
+    assert "bigwig_norm_label              = null" in serialized
+    assert "gene_bed                       = null" in serialized
+
+    reparsed = parse_experiment_config(serialized)
+    assert reparsed == model
+
+    sections = model.to_sections()
+    assert sections.filtering.filter_chrm is True
+    assert sections.seacr.seacr_broad_mode == "relaxed"
+    assert sections.epic2.epic2_fdr == 0.05
+    assert sections.gene_metaplot.gene_body_length == 3500
+    assert sections.allow_unreplicated_diff is True
+
+
+def test_active_peak_caller_and_bounds_validation() -> None:
+    for caller in ("macs2", "homer", "seacr", "epic2"):
+        cfg = ExperimentConfigModel(experiment="exp_ok", active_peak_caller=caller)  # type: ignore[arg-type]
+        assert cfg.active_peak_caller == caller
+
+    with pytest.raises(ValueError):
+        ExperimentConfigModel(experiment="exp_bad", active_peak_caller="sicer")  # type: ignore[arg-type]
+
+    for kwargs in (
+        {"seacr_threshold": 0.0},
+        {"seacr_threshold": 1.5},
+        {"epic2_effective_genome_fraction": 0.0},
+        {"epic2_fdr": 1.2},
+        {"epic2_narrow_bin_size": 0},
+        {"qc_cor_method": "kendall"},
+        {"metapeak_broad_body_length": 0},
+        {"gene_body_length": 0},
+        {"fingerprint_num_samples": 0},
+    ):
+        with pytest.raises(ValueError):
+            ExperimentConfigModel(experiment="exp_bounds", **kwargs)  # type: ignore[arg-type]
+
+
+def test_nullable_strings_email_null_and_groovy_injection() -> None:
+    raw_null_email = SAMPLE_CONFIG.replace('"test.user@umassmed.edu"', "null")
+    parsed = parse_experiment_config(raw_null_email)
+    assert parsed.email == ""
+    assert parsed.homer_broad_fold == 3.0
+    assert parsed.homer_broad_local_fold == 1.5
+    assert parsed.run_filter_peaks is True
+
+    # Blank strings coerce to None and serialize as bare null
+    blank_model = ExperimentConfigModel(
+        experiment="exp_nulls",
+        reuse_from="   ",
+        bigwig_norm_label="",
+        blacklist_bed=" ",
+        gene_bed="",
+    )
+    assert blank_model.reuse_from is None
+    assert blank_model.bigwig_norm_label is None
+    assert blank_model.blacklist_bed is None
+    assert blank_model.gene_bed is None
+    serialized = serialize_experiment_config(blank_model)
+    assert "blacklist_bed                  = null" in serialized
+    assert parse_experiment_config(serialized).blacklist_bed is None
+
+    # Control characters rejected in new nullable string fields
+    for field in ("reuse_from", "bigwig_norm_label", "blacklist_bed", "gene_bed"):
+        with pytest.raises(ValueError):
+            ExperimentConfigModel(experiment="exp_ctrl", **{field: "ok\nmalicious"})  # type: ignore[arg-type]
+
+    # Groovy interpolation injection escaped while whitelisted ${projectDir} preserved
+    inj = ExperimentConfigModel(
+        experiment="exp_inj",
+        reuse_from="/tmp/${System.exit(1)}",
+        bigwig_norm_label='RPKM "$(whoami)"',
+        blacklist_bed="${projectDir}/assets/ce11-blacklist.v2.bed",
+        gene_bed="/data/$HOME/genes.bed",
+    )
+    out = serialize_experiment_config(inj)
+    assert r"\${System.exit(1)}" in out
+    assert r"\"$(whoami)\"" not in out
+    assert r"\$(whoami)" in out
+    assert '"${projectDir}/assets/ce11-blacklist.v2.bed"' in out
+    assert r"\$HOME" in out
+
+
+def test_samplesheet_optional_batch_column_preservation(tmp_path: Path) -> None:
+    settings = make_test_settings(tmp_path)
+    settings.config_path.write_text(SAMPLE_CONFIG, encoding="utf-8")
+    app = create_app(settings=settings, runner=FakeRunner())
+    client = TestClient(app)
+
+    # Standard 7-column save stays 7 columns
+    rows_7 = [
+        {
+            "sample_id": "S1",
+            "sample_name": "WT_1",
+            "condition": "WT_H3K4me3",
+            "target": "H3K4me3",
+            "peak_mode": "narrow",
+            "replicate": "1",
+            "control_id": "",
+        }
+    ]
+    assert client.put("/api/samplesheet", json={"rows": rows_7}).status_code == 200
+    header_7 = settings.samplesheet_path.read_text(encoding="utf-8").splitlines()[0]
+    assert header_7 == "sample_id,sample_name,condition,target,peak_mode,replicate,control_id"
+
+    # Saving rows with batch adds and preserves batch column
+    rows_batch = [{**rows_7[0], "batch": "L004"}]
+    assert client.put("/api/samplesheet", json={"rows": rows_batch}).status_code == 200
+    header_batch = settings.samplesheet_path.read_text(encoding="utf-8").splitlines()[0]
+    assert header_batch == "sample_id,sample_name,condition,target,peak_mode,replicate,control_id,batch"
+    loaded = client.get("/api/samplesheet").json()["rows"]
+    assert loaded[0]["batch"] == "L004"
+
+
+def test_preflight_checks_pipeline_parity(tmp_path: Path) -> None:
+    settings = make_test_settings(tmp_path)
+    input_dir = tmp_path / "upstream"
+    bam_dir = input_dir / "05_mapq_filter"
+    bam_dir.mkdir(parents=True)
+    bam_path = bam_dir / "S1_mapqfilter.bam"
+    bam_path.write_text("bam", encoding="utf-8")
+
+    blacklist = settings.pipeline_dir / "assets" / "ce11-blacklist.v2.bed"
+    blacklist.parent.mkdir(parents=True)
+    blacklist.write_text("chrI\t0\t100\n", encoding="utf-8")
+
+    reuse_dir = tmp_path / "prior_results"
+    reuse_dir.mkdir()
+    gene_bed = tmp_path / "genes.bed"
+    gene_bed.write_text("chrI\t0\t500\tg1\t0\t+\n", encoding="utf-8")
+
+    cfg = ExperimentConfigModel(
+        experiment="exp_pf",
+        input_dir=str(input_dir),
+        run_macs2_callpeak=True,
+        run_filter_peaks=True,
+        blacklist_bed="${projectDir}/assets/ce11-blacklist.v2.bed",
+        reuse_from=str(reuse_dir),
+        gene_bed=str(gene_bed),
+        run_homer_diffpeaks=True,
+        allow_unreplicated_diff=False,
+        diff_contrasts=[ContrastModel(id="C1", treatment="T1", background="B1", target="H3K4me3")],
+    )
+    ctx = PreflightContext(settings=settings, config=cfg)
+
+    # BAM without .bai -> warning; with .bai -> ok
+    assert BamFilesCheck().run(ctx).status == "warning"
+    Path(f"{bam_path}.bai").write_text("bai", encoding="utf-8")
+    assert BamFilesCheck().run(ctx).status == "ok"
+
+    # Blacklist, reuse_from, gene_bed -> ok when present, failed when missing
+    assert BlacklistBedCheck().run(ctx).status == "ok"
+    assert ReuseFromCheck().run(ctx).status == "ok"
+    assert GeneBedCheck().run(ctx).status == "ok"
+
+    missing_cfg = cfg.model_copy(
+        update={
+            "blacklist_bed": "${projectDir}/assets/missing.bed",
+            "reuse_from": str(tmp_path / "nope"),
+            "gene_bed": str(tmp_path / "missing_genes.bed"),
+        }
+    )
+    missing_ctx = PreflightContext(settings=settings, config=missing_cfg)
+    assert BlacklistBedCheck().run(missing_ctx).status == "failed"
+    assert ReuseFromCheck().run(missing_ctx).status == "failed"
+    assert GeneBedCheck().run(missing_ctx).status == "failed"
+
+    # All 13 toggles false -> failed
+    all_off = cfg.model_copy(
+        update={
+            "run_macs2_callpeak": False,
+            "run_homer_findpeaks": False,
+            "run_seacr_callpeak": False,
+            "run_epic2_callpeak": False,
+            "run_filter_peaks": False,
+            "run_merge_replicate_peaks": False,
+            "run_merge_master_peaks": False,
+            "run_homer_annotatepeaks": False,
+            "run_homer_diffpeaks": False,
+            "run_deeptools_metapeak": False,
+            "run_homer_findmotifs": False,
+            "run_meme_streme": False,
+            "run_summary_plots": False,
+        }
+    )
+    assert StepTogglesCheck().run(PreflightContext(settings=settings, config=all_off)).status == "failed"
+
+    # Active peak caller mismatch without reuse_from -> warning
+    mismatch = cfg.model_copy(
+        update={"active_peak_caller": "seacr", "run_seacr_callpeak": False, "reuse_from": None}
+    )
+    assert ActivePeakCallerCheck().run(PreflightContext(settings=settings, config=mismatch)).status == "warning"
+
+    # Unreplicated diff check: n=1 -> failed when allow_unreplicated_diff=False, warning when True
+    settings.samplesheet_path.write_text(
+        "sample_id,sample_name,condition,target,peak_mode,replicate,control_id\n"
+        "S1,T1_1,T1,H3K4me3,narrow,1,\n"
+        "S2,B1_1,B1,H3K4me3,narrow,1,\n",
+        encoding="utf-8",
+    )
+    assert UnreplicatedDiffCheck().run(ctx).status == "failed"
+    allowed_ctx = PreflightContext(
+        settings=settings,
+        config=cfg.model_copy(update={"allow_unreplicated_diff": True}),
+    )
+    assert UnreplicatedDiffCheck().run(allowed_ctx).status == "warning"
+
+    # Replicated n=2 -> ok
+    settings.samplesheet_path.write_text(
+        "sample_id,sample_name,condition,target,peak_mode,replicate,control_id\n"
+        "S1,T1_1,T1,H3K4me3,narrow,1,\n"
+        "S2,T1_2,T1,H3K4me3,narrow,2,\n"
+        "S3,B1_1,B1,H3K4me3,narrow,1,\n"
+        "S4,B1_2,B1,H3K4me3,narrow,2,\n",
+        encoding="utf-8",
+    )
+    assert UnreplicatedDiffCheck().run(ctx).status == "ok"
+
+
+def test_default_template_refreshes_on_startup(tmp_path: Path) -> None:
+    from backend.services.template_manager import FileTemplateStore
+
+    tpl_dir = tmp_path / "templates"
+    stale_dir = tpl_dir / "default_ce11"
+    stale_dir.mkdir(parents=True)
+    (stale_dir / "template.json").write_text(
+        '{"id":"default_ce11","name":"Old","description":"Stale","genome":"ce11",'
+        '"created_at":"2026-01-01T00:00:00+00:00","updated_at":"2026-01-01T00:00:00+00:00","built_in":true}\n',
+        encoding="utf-8",
+    )
+    (stale_dir / "experiment.config").write_text('params { experiment = "stale" }\n', encoding="utf-8")
+    (stale_dir / "run.sh").write_text("#!/usr/bin/env bash\necho stale\n", encoding="utf-8")
+
+    store = FileTemplateStore(tpl_dir)
+    refreshed = store.get_template("default_ce11")
+    assert "SEACR" in refreshed.description
+    assert "seacr_threshold" in refreshed.experiment_config
+    assert "PIPELINE_REVISION" in refreshed.run_sh
+    assert refreshed.created_at == "2026-01-01T00:00:00+00:00"
+
+
 
 

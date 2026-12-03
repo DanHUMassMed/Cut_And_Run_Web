@@ -18,54 +18,84 @@ SAFE_TEMPLATE_ID_RE = re.compile(r"[^A-Za-z0-9._-]+")
 DEFAULT_RUN_SH = """#!/usr/bin/env bash
 set -euo pipefail
 
-RESUME="-resume"
-if [ "${1:-}" = "false" ] || [ "${1:-}" = "--no-resume" ]; then
-    RESUME=""
-    shift
-elif [ "${1:-}" = "true" ] || [ "${1:-}" = "--resume" ]; then
-    RESUME="-resume"
-    shift
+# Optional overrides via environment variables:
+#   PIPELINE           Local path or GitHub repo (overrides PIPELINE_DIR discovery)
+#   PIPELINE_DIR       Local Cut_And_Run_Analysis directory path
+#   PIPELINE_REVISION  Git tag/branch/commit passed to Nextflow via -r (e.g., v0.1.0)
+#   PROFILE            Nextflow profile(s) (default: docker,arm64)
+
+RESUME_ARGS=("-resume")
+if [[ $# -gt 0 ]]; then
+    if [[ "$1" == "false" || "$1" == "--no-resume" ]]; then
+        RESUME_ARGS=()
+        shift
+    elif [[ "$1" == "true" || "$1" == "--resume" ]]; then
+        RESUME_ARGS=("-resume")
+        shift
+    fi
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
 resolve_pipeline_dir() {
-    if [ -n "${PIPELINE_DIR:-}" ] && [ -f "${PIPELINE_DIR}/main.nf" ]; then
+    if [[ -n "${PIPELINE:-}" ]]; then
+        echo "${PIPELINE}"
+        return 0
+    fi
+    if [[ -n "${PIPELINE_DIR:-}" && -f "${PIPELINE_DIR}/main.nf" ]]; then
         echo "${PIPELINE_DIR}"
         return 0
     fi
-    if [ -f "${SCRIPT_DIR}/../../Cut_And_Run_Analysis/main.nf" ]; then
+    if [[ -f "${SCRIPT_DIR}/../../Cut_And_Run_Analysis/main.nf" ]]; then
         (cd "${SCRIPT_DIR}/../../Cut_And_Run_Analysis" && pwd -P)
         return 0
     fi
-    if [ -f "${SCRIPT_DIR}/../Cut_And_Run_Analysis/main.nf" ]; then
+    if [[ -f "${SCRIPT_DIR}/../Cut_And_Run_Analysis/main.nf" ]]; then
         (cd "${SCRIPT_DIR}/../Cut_And_Run_Analysis" && pwd -P)
         return 0
     fi
-    if [ -f "${HOME}/.config/cutandrun_web/env" ]; then
+    if [[ -f "${HOME}/.config/cutandrun_web/env" ]]; then
         # shellcheck disable=SC1090
         source "${HOME}/.config/cutandrun_web/env"
-        if [ -n "${PIPELINE_DIR:-}" ] && [ -f "${PIPELINE_DIR}/main.nf" ]; then
+        if [[ -n "${PIPELINE_DIR:-}" && -f "${PIPELINE_DIR}/main.nf" ]]; then
             echo "${PIPELINE_DIR}"
             return 0
         fi
     fi
-    if [ -f "${HOME}/.config/cutandrun/env" ]; then
+    if [[ -f "${HOME}/.config/cutandrun/env" ]]; then
         # shellcheck disable=SC1090
         source "${HOME}/.config/cutandrun/env"
-        if [ -n "${PIPELINE_DIR:-}" ] && [ -f "${PIPELINE_DIR}/main.nf" ]; then
+        if [[ -n "${PIPELINE_DIR:-}" && -f "${PIPELINE_DIR}/main.nf" ]]; then
             echo "${PIPELINE_DIR}"
             return 0
         fi
     fi
-    echo "Error: Could not locate Cut_And_Run_Analysis pipeline directory. Set PIPELINE_DIR." >&2
+    echo "Error: Could not locate Cut_And_Run_Analysis pipeline directory. Set PIPELINE or PIPELINE_DIR." >&2
     return 1
 }
 
 PIPELINE_PATH="$(resolve_pipeline_dir)"
+PIPELINE_REVISION="${PIPELINE_REVISION:-}"
+PROFILE="${PROFILE:-docker,arm64}"
+
 email="$(sed -nE "s/^[[:space:]]*email[[:space:]]*=[[:space:]]*[\\"']([^\\"']+)[\\"'].*/\\1/p" config/experiment.config | head -n 1)"
-nextflow -c config/experiment.config run "${PIPELINE_PATH}" -profile docker,arm64 ${RESUME} -N "${email}" "$@"
+
+CMD=(nextflow -c config/experiment.config run "${PIPELINE_PATH}" -profile "${PROFILE}")
+if [[ -n "${PIPELINE_REVISION}" ]]; then
+    CMD+=(-r "${PIPELINE_REVISION}")
+fi
+if [[ ${#RESUME_ARGS[@]} -gt 0 ]]; then
+    CMD+=("${RESUME_ARGS[@]}")
+fi
+if [[ -n "${email}" ]]; then
+    CMD+=(-N "${email}")
+fi
+if [[ $# -gt 0 ]]; then
+    CMD+=("$@")
+fi
+
+"${CMD[@]}"
 """
 
 
@@ -95,17 +125,26 @@ class FileTemplateStore:
 
     def __init__(self, templates_dir: Path) -> None:
         self._templates_dir = templates_dir
-        self.ensure_defaults()
+        self.ensure_defaults(force=True)
 
-    def ensure_defaults(self) -> None:
+    def ensure_defaults(self, *, force: bool = False) -> None:
         self._templates_dir.mkdir(parents=True, exist_ok=True)
         default_dir = self._templates_dir / "default_ce11"
         meta_path = default_dir / "template.json"
-        if meta_path.exists():
+        if meta_path.exists() and not force:
             return
 
         default_dir.mkdir(parents=True, exist_ok=True)
         now = _now_iso()
+        created_at = now
+        if meta_path.is_file():
+            try:
+                old = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(old, dict) and old.get("created_at"):
+                    created_at = str(old["created_at"])
+            except (OSError, json.JSONDecodeError):
+                pass
+
         default_model = ExperimentConfigModel(
             email="user@example.org",
             experiment="cut_run_experiment",
@@ -117,9 +156,12 @@ class FileTemplateStore:
         meta = TemplateMetadata(
             id="default_ce11",
             name="C. elegans (ce11) Standard CUT&RUN",
-            description="Default CUT&RUN downstream peak analysis template configured for C. elegans (ce11) with MACS2 + HOMER + deepTools + STREME.",
+            description=(
+                "Default CUT&RUN downstream peak analysis template configured for C. elegans "
+                "(ce11) with MACS2 / HOMER / SEACR / epic2 + blacklist filtering + deepTools + STREME."
+            ),
             genome="ce11",
-            created_at=now,
+            created_at=created_at,
             updated_at=now,
             built_in=True,
         )

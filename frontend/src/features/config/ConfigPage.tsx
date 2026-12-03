@@ -54,7 +54,7 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [rawDialogOpen, setRawDialogOpen] = useState<boolean>(false);
-  const [inputDirBrowserOpen, setInputDirBrowserOpen] = useState<boolean>(false);
+  const [dirBrowserTarget, setDirBrowserTarget] = useState<"input_dir" | "reuse_from" | null>(null);
 
   const keyCounterRef = useRef<number>(1);
   const nextContrastKey = () => {
@@ -315,7 +315,8 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({
           config={config}
           bigwigTools={bigwigTools}
           onUpdateField={updateField}
-          onOpenInputDirBrowser={() => setInputDirBrowserOpen(true)}
+          onOpenInputDirBrowser={() => setDirBrowserTarget("input_dir")}
+          onOpenReuseFromBrowser={() => setDirBrowserTarget("reuse_from")}
         />
 
         <StepTogglesCard config={config} onUpdateField={updateField} />
@@ -323,8 +324,11 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({
         <ContrastsCard
           contrasts={keyedContrasts}
           diffPeaksEnabled={config.run_homer_diffpeaks}
+          allowUnreplicatedDiff={config.allow_unreplicated_diff}
+          samples={samples}
           conditionOptions={conditionOptions}
           targetOptions={targetOptions}
+          onToggleAllowUnreplicatedDiff={(val) => updateField("allow_unreplicated_diff", val)}
           onAddContrast={handleAddContrast}
           onUpdateContrast={handleUpdateContrast}
           onRemoveContrast={handleRemoveContrast}
@@ -412,11 +416,25 @@ export const ConfigPage: React.FC<ConfigPageProps> = ({
       />
 
       <DirectoryBrowserDialog
-        open={inputDirBrowserOpen}
-        title="Select Upstream Input Directory (params.input_dir)"
-        initialPath={config.input_dir}
-        onClose={() => setInputDirBrowserOpen(false)}
-        onSelect={(selected) => updateField("input_dir", selected)}
+        open={dirBrowserTarget !== null}
+        title={
+          dirBrowserTarget === "reuse_from"
+            ? "Select Prior Results Directory (params.reuse_from)"
+            : "Select Upstream Input Directory (params.input_dir)"
+        }
+        initialPath={
+          dirBrowserTarget === "reuse_from"
+            ? (config.reuse_from ?? projectPath)
+            : config.input_dir
+        }
+        onClose={() => setDirBrowserTarget(null)}
+        onSelect={(selected) => {
+          if (dirBrowserTarget === "reuse_from") {
+            updateField("reuse_from", selected.trim() ? selected : null);
+          } else if (dirBrowserTarget === "input_dir") {
+            updateField("input_dir", selected);
+          }
+        }}
       />
     </Box>
   );

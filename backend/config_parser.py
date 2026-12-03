@@ -95,6 +95,13 @@ def _escape_groovy_single_quoted(value: str) -> str:
     return cleaned.replace("\\", "\\\\").replace("'", "\\'")
 
 
+def _format_nullable_groovy_string(value: str | None) -> str:
+    """Format a nullable string as bare `null` or an escaped Groovy double-quoted literal."""
+    if value is None or not value.strip():
+        return "null"
+    return f'"{_escape_groovy_double_quoted(value)}"'
+
+
 def _extract_bracket_block(content: str, key: str) -> str | None:
     """Return the bracketed [...] block assigned to `key`, or None if absent."""
     match = re.search(rf"\b{re.escape(key)}\s*=\s*\[", content)
@@ -268,12 +275,16 @@ params {{
     input_dir                      = "{_escape_groovy_double_quoted(model.input_dir)}"
     outdir                         = "{_escape_groovy_double_quoted(model.outdir)}"
     samplesheet                    = "{_escape_groovy_double_quoted(model.samplesheet)}"
+    reuse_from                     = {_format_nullable_groovy_string(model.reuse_from)}                    // Optional explicit prior results dir to reuse peaks/tables (otherwise use -resume)
 
     // =========================================================================
     // Step Toggles (Turn individual downstream peak analysis outputs on/off)
     // =========================================================================
     run_macs2_callpeak             = {str(model.run_macs2_callpeak).lower()}
     run_homer_findpeaks            = {str(model.run_homer_findpeaks).lower()}
+    run_seacr_callpeak             = {str(model.run_seacr_callpeak).lower()}                   // Optional CUT&RUN sparse peak caller (bedGraph-based)
+    run_epic2_callpeak             = {str(model.run_epic2_callpeak).lower()}                   // Optional SICER-based broad-domain caller (direct BAM)
+    run_filter_peaks               = {str(model.run_filter_peaks).lower()}                    // Filter out chrM and blacklist regions before merging/quantification
     run_merge_replicate_peaks      = {str(model.run_merge_replicate_peaks).lower()}
     run_merge_master_peaks         = {str(model.run_merge_master_peaks).lower()}
     run_homer_annotatepeaks        = {str(model.run_homer_annotatepeaks).lower()}
@@ -284,8 +295,12 @@ params {{
     run_summary_plots              = {str(model.run_summary_plots).lower()}
 
 
+    // Step c (3): Blacklist & chrM peak filtering (active when run_filter_peaks = true)
+    filter_chrm                    = {str(model.filter_chrm).lower()}                    // Remove chrM / MT / MtDNA peaks
+    blacklist_bed                  = {_format_nullable_groovy_string(model.blacklist_bed)} // Set null to skip blacklist intersection
+
     // Step d: bedtools replicate & condition peak merging
-    active_peak_caller             = '{_escape_groovy_single_quoted(model.active_peak_caller)}'                 // Which peaks feed into Step d ('macs2' or 'homer')
+    active_peak_caller             = '{_escape_groovy_single_quoted(model.active_peak_caller)}'                 // Which peaks feed into Step d ('macs2', 'homer', 'seacr', or 'epic2')
     min_replicate_overlap          = {model.min_replicate_overlap}                       // Keep peaks present in >= N replicates per condition
 
 
@@ -293,6 +308,7 @@ params {{
     // Input Globs (Dropbox inputs & local peak fallbacks when toggles are false)
     // =========================================================================
     active_bigwig_dir              = "{_escape_groovy_double_quoted(model.active_bigwig_dir)}"
+    bigwig_norm_label              = {_format_nullable_groovy_string(model.bigwig_norm_label)}                    // Auto-labeled from active_bigwig_dir when null; override e.g. "deepTools RPKM" or "Spike-in scaled"
 
 
     // Genome Reference Settings
@@ -302,7 +318,7 @@ params {{
     chrom_sizes                    = "{_escape_groovy_double_quoted(model.chrom_sizes)}"
 
     // Step c: IgG Negative Control Settings
-    use_igg_control                = {str(model.use_igg_control).lower()}                   // Pass matched control_id (-c / -i) to MACS2 and HOMER
+    use_igg_control                = {str(model.use_igg_control).lower()}                   // Pass matched control_id to MACS2, HOMER, SEACR, and epic2
     macs2_scale_to                 = {f'"{model.macs2_scale_to}"' if model.macs2_scale_to else "null"}                    // Optional MACS2 scaling with control: 'small', 'large', or null
 
     // Step c: MACS2 parameters (dispatched per sample via meta.peak_mode from samplesheet.csv)
@@ -324,20 +340,47 @@ params {{
     homer_broad_local_fold         = {model.homer_broad_local_fold if model.homer_broad_local_fold is not None else "null"}                       // -L local fold enrichment filter for broad marks
     homer_broad_min_dist           = {model.homer_broad_min_dist if model.homer_broad_min_dist is not None else "null"}                    // -minDist for merging adjacent broad regions
 
+    // Step c: SEACR parameters (dispatched per sample via meta.peak_mode)
+    seacr_threshold                = {model.seacr_threshold}                    // Numeric top-fraction threshold when running without IgG control
+    seacr_norm                     = "{_escape_groovy_double_quoted(model.seacr_norm)}"                  // 'norm' or 'non' when IgG control is used (forced to 'non' without control)
+    seacr_narrow_mode              = "{_escape_groovy_double_quoted(model.seacr_narrow_mode)}"             // 'stringent' or 'relaxed' for narrow marks
+    seacr_broad_mode               = "{_escape_groovy_double_quoted(model.seacr_broad_mode)}"               // 'stringent' or 'relaxed' for broad marks (e.g. H3K27me3)
+
+    // Step c: epic2 parameters (SICER-based broad-domain caller; dispatched via meta.peak_mode)
+    epic2_guess_bampe              = {str(model.epic2_guess_bampe).lower()}                    // Infer paired-end BAMPE fragments automatically
+    epic2_effective_genome_fraction = {model.epic2_effective_genome_fraction}                   // Uniquely mappable genome fraction (~0.95 for ce11)
+    epic2_narrow_bin_size          = {model.epic2_narrow_bin_size}                     // --bin-size (bp) for narrow marks
+    epic2_narrow_gaps_allowed      = {model.epic2_narrow_gaps_allowed}                       // --gaps-allowed for narrow marks
+    epic2_broad_bin_size           = {model.epic2_broad_bin_size}                    // --bin-size (bp) for broad domains (e.g. H3K27me3)
+    epic2_broad_gaps_allowed       = {model.epic2_broad_gaps_allowed}                       // --gaps-allowed for broad domains
+    epic2_fdr                      = {model.epic2_fdr}                    // --false-discovery-rate-cutoff
+
     // Step e: HOMER annotatePeaks
     annotatepeaks_size             = "{_escape_groovy_double_quoted(model.annotatepeaks_size)}"
 
     // Step f: HOMER getDifferentialPeaksReplicates contrasts
+    allow_unreplicated_diff        = {str(model.allow_unreplicated_diff).lower()}                   // Set true only for exploratory n=1 pilot contrasts (descriptive fold-change only)
     diff_contrasts                 = [
 {contrasts_formatted}
     ]
 
-    // Step g: deepTools computeMatrix & plotHeatmap
+    // Step g: deepTools computeMatrix & plotHeatmap (broad targets auto-use scale-regions)
     metapeak_upstream              = {model.metapeak_upstream}
     metapeak_downstream            = {model.metapeak_downstream}
     metapeak_reference_point       = "{_escape_groovy_double_quoted(model.metapeak_reference_point)}"
+    metapeak_broad_upstream        = {model.metapeak_broad_upstream}
+    metapeak_broad_downstream      = {model.metapeak_broad_downstream}
+    metapeak_broad_body_length     = {model.metapeak_broad_body_length}
     heatmap_colormap               = "{_escape_groovy_double_quoted(model.heatmap_colormap)}"
     heatmap_interpolation          = "{_escape_groovy_double_quoted(model.heatmap_interpolation)}"
+
+    // Step g (2): deepTools Gene-Level Metaplots (TSS & Gene-Body)
+    gene_bed                       = {_format_nullable_groovy_string(model.gene_bed)}
+    gene_tss_upstream              = {model.gene_tss_upstream}
+    gene_tss_downstream            = {model.gene_tss_downstream}
+    gene_body_upstream             = {model.gene_body_upstream}
+    gene_body_downstream           = {model.gene_body_downstream}
+    gene_body_length               = {model.gene_body_length}
 
     // Step h: Motif discovery (HOMER & MEME STREME)
     homer_motif_size               = "{_escape_groovy_double_quoted(model.homer_motif_size)}"
@@ -349,6 +392,10 @@ params {{
     volcano_fdr_threshold          = {model.volcano_fdr_threshold}
     volcano_log2fc_threshold       = {model.volcano_log2fc_threshold}
     volcano_top_n_labels           = {model.volcano_top_n_labels}
+    qc_bin_size                    = {model.qc_bin_size}
+    qc_cor_method                  = "{_escape_groovy_double_quoted(model.qc_cor_method)}"
+    fingerprint_bin_size           = {model.fingerprint_bin_size}
+    fingerprint_num_samples        = {model.fingerprint_num_samples}
 }}
 
 process {{

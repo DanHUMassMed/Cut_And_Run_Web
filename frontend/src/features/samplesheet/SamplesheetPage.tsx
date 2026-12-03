@@ -9,6 +9,7 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  FormControlLabel,
   IconButton,
   InputAdornment,
   List,
@@ -18,6 +19,7 @@ import {
   Paper,
   Skeleton,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -49,15 +51,25 @@ export interface SamplesheetPageProps {
 
 export interface RowValidationError {
   sampleIdError?: string;
+  sampleNameError?: string;
+  conditionError?: string;
+  targetError?: string;
+  peakModeError?: string;
+  replicateError?: string;
   controlIdError?: string;
 }
 
 export interface SamplesheetValidationResult {
+  errors: string[];
   warnings: string[];
   rowErrors: Record<number, RowValidationError>;
 }
 
-const CSV_FIELDS: Array<keyof SamplesheetRow> = [
+export interface SamplesheetValidationOptions {
+  useIggControl?: boolean;
+}
+
+const REQUIRED_CSV_FIELDS = [
   "sample_id",
   "sample_name",
   "condition",
@@ -65,7 +77,18 @@ const CSV_FIELDS: Array<keyof SamplesheetRow> = [
   "peak_mode",
   "replicate",
   "control_id",
-];
+] as const;
+
+const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+const LANE_BATCH_RE = /_L(\d{3})(?:_|$)/;
+
+function inferSampleBatch(row: SamplesheetRow): string | null {
+  const explicit = row.batch?.trim();
+  if (explicit) return explicit;
+  const match = LANE_BATCH_RE.exec(row.sample_id.trim());
+  return match ? `L${match[1]}` : null;
+}
 
 function splitCsvLine(line: string): string[] {
   const cells: string[] = [];
@@ -96,7 +119,7 @@ export function parseSamplesheetCsv(csvText: string): SamplesheetRow[] {
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
     .split("\n")
-    .map((l) => l.trim())
+    .map((l) => l.replace(/^\uFEFF/, "").trim())
     .filter((l) => l.length > 0 && !l.startsWith("#"));
 
   if (lines.length === 0) return [];
@@ -105,7 +128,7 @@ export function parseSamplesheetCsv(csvText: string): SamplesheetRow[] {
   const lowerFirst = firstCells.map((c) => c.toLowerCase());
   const hasHeader = lowerFirst.includes("sample_id") || lowerFirst.includes("sample_name");
 
-  const headerIndexMap: Record<keyof SamplesheetRow, number> = {
+  const headerIndexMap: Record<(typeof REQUIRED_CSV_FIELDS)[number], number> = {
     sample_id: 0,
     sample_name: 1,
     condition: 2,
@@ -114,14 +137,16 @@ export function parseSamplesheetCsv(csvText: string): SamplesheetRow[] {
     replicate: 5,
     control_id: 6,
   };
+  let batchIdx = -1;
 
   if (hasHeader) {
-    for (const field of CSV_FIELDS) {
+    for (const field of REQUIRED_CSV_FIELDS) {
       const idx = lowerFirst.indexOf(field);
       if (idx !== -1) {
         headerIndexMap[field] = idx;
       }
     }
+    batchIdx = lowerFirst.indexOf("batch");
   }
 
   const startLine = hasHeader ? 1 : 0;
@@ -130,7 +155,7 @@ export function parseSamplesheetCsv(csvText: string): SamplesheetRow[] {
   for (let i = startLine; i < lines.length; i += 1) {
     const cells = splitCsvLine(lines[i]);
     if (cells.every((c) => c === "")) continue;
-    rows.push({
+    const row: SamplesheetRow = {
       sample_id: cells[headerIndexMap.sample_id] ?? "",
       sample_name: cells[headerIndexMap.sample_name] ?? "",
       condition: cells[headerIndexMap.condition] ?? "",
@@ -138,57 +163,251 @@ export function parseSamplesheetCsv(csvText: string): SamplesheetRow[] {
       peak_mode: cells[headerIndexMap.peak_mode] ?? "",
       replicate: cells[headerIndexMap.replicate] ?? "1",
       control_id: cells[headerIndexMap.control_id] ?? "",
-    });
+    };
+    if (batchIdx !== -1) {
+      row.batch = cells[batchIdx] ?? "";
+    }
+    rows.push(row);
   }
 
   return rows;
 }
 
-export function validateSamplesheetRows(rows: SamplesheetRow[]): SamplesheetValidationResult {
+export function validateSamplesheetRows(
+  rows: SamplesheetRow[],
+  options: SamplesheetValidationOptions = {}
+): SamplesheetValidationResult {
+  const errors: string[] = [];
   const warnings: string[] = [];
   const rowErrors: Record<number, RowValidationError> = {};
+
+  const setCellError = (index: number, field: keyof RowValidationError, message: string) => {
+    const entry = rowErrors[index] ?? {};
+    if (!entry[field]) {
+      entry[field] = message;
+    }
+    rowErrors[index] = entry;
+  };
+
   const idCounts = new Map<string, number>();
-  const allIds = new Set<string>();
+  const sampleById = new Map<string, SamplesheetRow>();
 
   for (const row of rows) {
     const sid = row.sample_id.trim();
     if (sid) {
-      allIds.add(sid);
       idCounts.set(sid, (idCounts.get(sid) ?? 0) + 1);
+      if (!sampleById.has(sid)) {
+        sampleById.set(sid, row);
+      }
     }
   }
 
-  const reportedDuplicates = new Set<string>();
+  const seenSampleIds = new Map<string, number>();
+  const seenCondReplicate = new Map<string, number>();
+  const seenTargetSampleName = new Map<string, number>();
+  const conditionToTarget = new Map<string, { target: string; rowNum: number }>();
+  const targetToPeakMode = new Map<string, { peakMode: string; rowNum: number }>();
+
+  let nonIggCount = 0;
+  let controlledNonIggCount = 0;
+  let uncontrolledNonIggCount = 0;
 
   rows.forEach((row, index) => {
+    const rowNum = index + 1;
     const sid = row.sample_id.trim();
+    const sname = row.sample_name.trim();
+    const condition = row.condition.trim();
+    const target = row.target.trim();
+    const peakModeRaw = row.peak_mode.trim();
+    const peakMode = peakModeRaw.toLowerCase();
+    const repStr = row.replicate.trim();
     const ctrl = row.control_id.trim();
-    const entry: RowValidationError = {};
+    const isIgg = target.toLowerCase() === "igg";
+
+    if (!isIgg && target) {
+      nonIggCount += 1;
+      if (ctrl) controlledNonIggCount += 1;
+      else uncontrolledNonIggCount += 1;
+    }
 
     if (!sid) {
-      const msg = `Row ${index + 1}: sample_id is empty.`;
-      warnings.push(msg);
-      entry.sampleIdError = "sample_id is required";
-    } else if ((idCounts.get(sid) ?? 0) > 1) {
-      entry.sampleIdError = `Duplicate sample_id "${sid}"`;
-      if (!reportedDuplicates.has(sid)) {
-        warnings.push(`Row ${index + 1}: duplicate sample_id "${sid}".`);
-        reportedDuplicates.add(sid);
+      errors.push(`Row ${rowNum}: sample_id is required.`);
+      setCellError(index, "sampleIdError", "sample_id is required");
+    } else {
+      if (!SAFE_ID_RE.test(sid)) {
+        errors.push(
+          `Row ${rowNum}: invalid sample_id "${sid}" (must start with alphanumeric and use only letters, digits, '.', '_', or '-').`
+        );
+        setCellError(index, "sampleIdError", "Invalid characters in sample_id");
+      }
+      if ((idCounts.get(sid) ?? 0) > 1) {
+        setCellError(index, "sampleIdError", `Duplicate sample_id "${sid}"`);
+        if (seenSampleIds.has(sid)) {
+          errors.push(
+            `Row ${rowNum}: duplicate sample_id "${sid}" (first seen on Row ${seenSampleIds.get(sid)}).`
+          );
+        } else {
+          seenSampleIds.set(sid, rowNum);
+        }
+      } else {
+        seenSampleIds.set(sid, rowNum);
       }
     }
 
-    if (ctrl && !allIds.has(ctrl)) {
-      const msg = `Row ${index + 1} (${sid || "unnamed"}): control_id "${ctrl}" does not match any sample_id in the table.`;
-      warnings.push(msg);
-      entry.controlIdError = `"${ctrl}" does not match any sample_id`;
+    if (!sname) {
+      errors.push(`Row ${rowNum}: sample_name is required.`);
+      setCellError(index, "sampleNameError", "sample_name is required");
+    } else if (/\s/.test(sname)) {
+      errors.push(`Row ${rowNum} (${sid || "unnamed"}): sample_name "${sname}" must not contain whitespace.`);
+      setCellError(index, "sampleNameError", "Must not contain spaces/whitespace");
     }
 
-    if (entry.sampleIdError || entry.controlIdError) {
-      rowErrors[index] = entry;
+    if (!condition) {
+      errors.push(`Row ${rowNum}: condition is required.`);
+      setCellError(index, "conditionError", "condition is required");
+    } else {
+      if (!SAFE_ID_RE.test(condition)) {
+        errors.push(`Row ${rowNum}: invalid condition "${condition}".`);
+        setCellError(index, "conditionError", "Invalid characters in condition");
+      }
+      if (condition.toLowerCase() === "default") {
+        errors.push(`Row ${rowNum}: condition "default" is reserved; use an explicit biological condition.`);
+        setCellError(index, "conditionError", "'default' is reserved");
+      }
+    }
+
+    if (!target) {
+      errors.push(`Row ${rowNum}: target is required.`);
+      setCellError(index, "targetError", "target is required");
+    } else {
+      if (!SAFE_ID_RE.test(target)) {
+        errors.push(`Row ${rowNum}: invalid target "${target}".`);
+        setCellError(index, "targetError", "Invalid characters in target");
+      }
+      if (target.toLowerCase() === "default") {
+        errors.push(`Row ${rowNum}: target "default" is reserved; specify a target mark (e.g. H3K4me3, IgG).`);
+        setCellError(index, "targetError", "'default' is reserved");
+      }
+    }
+
+    if (!isIgg) {
+      if (!peakModeRaw) {
+        errors.push(`Row ${rowNum} (${sid || "unnamed"}): peak_mode is required for non-IgG targets.`);
+        setCellError(index, "peakModeError", "Select 'narrow' or 'broad'");
+      } else if (peakMode !== "narrow" && peakMode !== "broad") {
+        errors.push(
+          `Row ${rowNum} (${sid || "unnamed"}): invalid peak_mode "${peakModeRaw}" (must be "narrow" or "broad").`
+        );
+        setCellError(index, "peakModeError", "Must be 'narrow' or 'broad'");
+      }
+    } else if (peakModeRaw && peakMode !== "control") {
+      errors.push(
+        `Row ${rowNum} (${sid || "unnamed"}): IgG control row should leave peak_mode empty (found "${peakModeRaw}").`
+      );
+      setCellError(index, "peakModeError", "Leave empty for IgG rows");
+    }
+
+    if (!repStr) {
+      errors.push(`Row ${rowNum}: replicate is required.`);
+      setCellError(index, "replicateError", "replicate is required");
+    } else if (!POSITIVE_INT_RE.test(repStr)) {
+      errors.push(`Row ${rowNum} (${sid || "unnamed"}): replicate "${repStr}" must be a positive integer (>= 1).`);
+      setCellError(index, "replicateError", "Must be integer >= 1");
+    } else if (condition) {
+      const condRepKey = `${condition}::${repStr}`;
+      if (seenCondReplicate.has(condRepKey)) {
+        errors.push(
+          `Row ${rowNum}: duplicate replicate ${repStr} for condition "${condition}" (first seen on Row ${seenCondReplicate.get(condRepKey)}).`
+        );
+        setCellError(index, "replicateError", `Duplicate replicate ${repStr} for ${condition}`);
+      } else {
+        seenCondReplicate.set(condRepKey, rowNum);
+      }
+    }
+
+    if (target && sname) {
+      const targetNameKey = `${target}::${sname}`;
+      if (seenTargetSampleName.has(targetNameKey)) {
+        errors.push(
+          `Row ${rowNum}: duplicate sample_name "${sname}" within target "${target}" (first seen on Row ${seenTargetSampleName.get(targetNameKey)}).`
+        );
+        setCellError(index, "sampleNameError", `Duplicate sample_name for target "${target}"`);
+      } else {
+        seenTargetSampleName.set(targetNameKey, rowNum);
+      }
+    }
+
+    if (condition && target) {
+      const prevTarget = conditionToTarget.get(condition);
+      if (prevTarget && prevTarget.target !== target) {
+        errors.push(
+          `Row ${rowNum}: condition "${condition}" is assigned to multiple targets ("${prevTarget.target}" on Row ${prevTarget.rowNum} vs "${target}" on Row ${rowNum}).`
+        );
+        setCellError(index, "conditionError", `Maps to multiple targets (${prevTarget.target}, ${target})`);
+      } else if (!prevTarget) {
+        conditionToTarget.set(condition, { target, rowNum });
+      }
+    }
+
+    if (!isIgg && target && (peakMode === "narrow" || peakMode === "broad")) {
+      const prevMode = targetToPeakMode.get(target);
+      if (prevMode && prevMode.peakMode !== peakMode) {
+        errors.push(
+          `Row ${rowNum}: target "${target}" has conflicting peak_mode values ("${prevMode.peakMode}" on Row ${prevMode.rowNum} vs "${peakMode}" on Row ${rowNum}).`
+        );
+        setCellError(index, "peakModeError", `Conflicts with "${prevMode.peakMode}" for ${target}`);
+      } else if (!prevMode) {
+        targetToPeakMode.set(target, { peakMode, rowNum });
+      }
+    }
+
+    if (ctrl) {
+      if (isIgg) {
+        errors.push(
+          `Row ${rowNum} (${sid || "unnamed"}): IgG control row must not specify a control_id ("${ctrl}").`
+        );
+        setCellError(index, "controlIdError", "IgG rows must leave control_id empty");
+      } else if (sid && ctrl === sid) {
+        errors.push(`Row ${rowNum} (${sid}): sample cannot reference itself as control_id.`);
+        setCellError(index, "controlIdError", "Cannot reference itself");
+      } else if (!sampleById.has(ctrl)) {
+        errors.push(
+          `Row ${rowNum} (${sid || "unnamed"}): control_id "${ctrl}" does not match any sample_id in the table.`
+        );
+        setCellError(index, "controlIdError", `"${ctrl}" does not match any sample_id`);
+      } else {
+        const ctrlRow = sampleById.get(ctrl);
+        if (ctrlRow && ctrlRow.target.trim().toLowerCase() !== "igg") {
+          errors.push(
+            `Row ${rowNum} (${sid || "unnamed"}): control_id "${ctrl}" has target "${ctrlRow.target}", but must reference an "IgG" row.`
+          );
+          setCellError(index, "controlIdError", `"${ctrl}" is not an IgG control`);
+        } else if (ctrlRow) {
+          const sampleBatch = inferSampleBatch(row);
+          const ctrlBatch = inferSampleBatch(ctrlRow);
+          if (sampleBatch && ctrlBatch && sampleBatch !== ctrlBatch) {
+            warnings.push(
+              `Row ${rowNum} (${sid || "unnamed"}): batch/lane mismatch — sample batch "${sampleBatch}" references IgG control "${ctrl}" from batch "${ctrlBatch}".`
+            );
+          }
+        }
+      }
     }
   });
 
-  return { warnings, rowErrors };
+  if (rows.length > 0 && nonIggCount === 0) {
+    errors.push(
+      "Samplesheet contains only IgG control rows. At least one non-IgG experimental target row is required."
+    );
+  }
+
+  if (options.useIggControl && controlledNonIggCount > 0 && uncontrolledNonIggCount > 0) {
+    warnings.push(
+      `use_igg_control is enabled, but ${uncontrolledNonIggCount} of ${nonIggCount} experimental row(s) have no control_id and will run control-free.`
+    );
+  }
+
+  return { errors, warnings, rowErrors };
 }
 
 export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
@@ -203,6 +422,8 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
+  const [showBatchColumn, setShowBatchColumn] = useState<boolean>(false);
+  const [useIggControl, setUseIggControl] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const keyCounterRef = useRef<number>(1);
@@ -215,10 +436,15 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
   const loadSamplesheet = async () => {
     setLoading(true);
     try {
-      const res = await api.getSamplesheet();
+      const [res, cfgRes] = await Promise.all([
+        api.getSamplesheet(),
+        api.getConfig().catch(() => null),
+      ]);
       setRows(res.rows);
       setSavedRows(res.rows);
       setRowKeys(res.rows.map(() => nextRowKey()));
+      setShowBatchColumn(res.rows.some((r) => r.batch !== undefined));
+      setUseIggControl(Boolean(cfgRes?.config.use_igg_control));
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to load samplesheet.csv",
@@ -254,9 +480,9 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
       .filter(Boolean);
   }, [rows]);
 
-  const { warnings: validationWarnings, rowErrors } = useMemo(
-    () => validateSamplesheetRows(rows),
-    [rows]
+  const { errors: validationErrors, warnings: validationWarnings, rowErrors } = useMemo(
+    () => validateSamplesheetRows(rows, { useIggControl }),
+    [rows, useIggControl]
   );
 
   const indexedFilteredRows = useMemo(() => {
@@ -274,7 +500,8 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
           row.sample_name.toLowerCase().includes(q) ||
           row.condition.toLowerCase().includes(q) ||
           row.target.toLowerCase().includes(q) ||
-          row.control_id.toLowerCase().includes(q)
+          row.control_id.toLowerCase().includes(q) ||
+          (row.batch ?? "").toLowerCase().includes(q)
         );
       });
   }, [rows, rowKeys, searchFilter]);
@@ -344,6 +571,9 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
       }
       setRows(parsed);
       setRowKeys(parsed.map(() => nextRowKey()));
+      if (parsed.some((r) => r.batch !== undefined)) {
+        setShowBatchColumn(true);
+      }
       onNotify(
         `Loaded ${parsed.length} sample(s) from ${file.name}. Click "Save Samplesheet" to save.`,
         "success"
@@ -450,6 +680,25 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
         }
       />
 
+      {validationErrors.length > 0 && (
+        <Alert severity="error">
+          <Typography variant="subtitle2" gutterBottom>
+            Samplesheet Validation Errors ({validationErrors.length}) — Nextflow will fail fast
+            until resolved
+          </Typography>
+          <List dense disablePadding>
+            {validationErrors.map((e, idx) => (
+              <ListItem key={idx} disableGutters sx={{ py: 0 }}>
+                <ListItemText
+                  primary={e}
+                  primaryTypographyProps={{ variant: "caption" }}
+                />
+              </ListItem>
+            ))}
+          </List>
+        </Alert>
+      )}
+
       {validationWarnings.length > 0 && (
         <Alert severity="warning">
           <Typography variant="subtitle2" gutterBottom>
@@ -505,9 +754,26 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
                     },
                   }}
                 />
-                <Typography variant="caption" color="text.secondary">
-                  Showing {indexedFilteredRows.length} of {rows.length} row(s)
-                </Typography>
+                <Stack direction="row" spacing={2} alignItems="center">
+                  <FormControlLabel
+                    sx={{ mr: 0 }}
+                    control={
+                      <Switch
+                        size="small"
+                        checked={showBatchColumn}
+                        onChange={(e) => setShowBatchColumn(e.target.checked)}
+                      />
+                    }
+                    label={
+                      <Typography variant="caption" color="text.secondary">
+                        Optional Batch Column
+                      </Typography>
+                    }
+                  />
+                  <Typography variant="caption" color="text.secondary">
+                    Showing {indexedFilteredRows.length} of {rows.length} row(s)
+                  </Typography>
+                </Stack>
               </Stack>
             </Box>
             <Divider />
@@ -582,6 +848,7 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
                     <TableCell width={160}>Peak Mode</TableCell>
                     <TableCell width={100}>Replicate</TableCell>
                     <TableCell width={220}>Control ID (IgG)</TableCell>
+                    {showBatchColumn && <TableCell width={120}>Batch</TableCell>}
                     <TableCell align="right" width={96}>
                       Actions
                     </TableCell>
@@ -607,62 +874,77 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
                           </Tooltip>
                         </TableCell>
                         <TableCell>
-                          <TextField
-                            variant="standard"
-                            fullWidth
-                            value={row.sample_name}
-                            onChange={(e) =>
-                              handleUpdateRow(index, "sample_name", e.target.value)
-                            }
-                            placeholder="EV_INT_H3K4me3"
-                          />
+                          <Tooltip title={err?.sampleNameError ?? ""} arrow>
+                            <TextField
+                              variant="standard"
+                              fullWidth
+                              error={Boolean(err?.sampleNameError)}
+                              value={row.sample_name}
+                              onChange={(e) =>
+                                handleUpdateRow(index, "sample_name", e.target.value)
+                              }
+                              placeholder="EV_INT_H3K4me3"
+                            />
+                          </Tooltip>
                         </TableCell>
                         <TableCell>
-                          <TextField
-                            variant="standard"
-                            fullWidth
-                            value={row.condition}
-                            onChange={(e) =>
-                              handleUpdateRow(index, "condition", e.target.value)
-                            }
-                            placeholder="EV_INT_H3K4me3"
-                          />
+                          <Tooltip title={err?.conditionError ?? ""} arrow>
+                            <TextField
+                              variant="standard"
+                              fullWidth
+                              error={Boolean(err?.conditionError)}
+                              value={row.condition}
+                              onChange={(e) =>
+                                handleUpdateRow(index, "condition", e.target.value)
+                              }
+                              placeholder="EV_INT_H3K4me3"
+                            />
+                          </Tooltip>
                         </TableCell>
                         <TableCell>
-                          <TextField
-                            variant="standard"
-                            fullWidth
-                            value={row.target}
-                            onChange={(e) =>
-                              handleUpdateRow(index, "target", e.target.value)
-                            }
-                            placeholder="H3K4me3 / H3K27me3 / IgG"
-                          />
+                          <Tooltip title={err?.targetError ?? ""} arrow>
+                            <TextField
+                              variant="standard"
+                              fullWidth
+                              error={Boolean(err?.targetError)}
+                              value={row.target}
+                              onChange={(e) =>
+                                handleUpdateRow(index, "target", e.target.value)
+                              }
+                              placeholder="H3K4me3 / H3K27me3 / IgG"
+                            />
+                          </Tooltip>
                         </TableCell>
                         <TableCell>
-                          <TextField
-                            select
-                            variant="standard"
-                            fullWidth
-                            value={row.peak_mode}
-                            onChange={(e) =>
-                              handleUpdateRow(index, "peak_mode", e.target.value)
-                            }
-                          >
-                            <MenuItem value="narrow">narrow</MenuItem>
-                            <MenuItem value="broad">broad</MenuItem>
-                            <MenuItem value="">(Control / IgG)</MenuItem>
-                          </TextField>
+                          <Tooltip title={err?.peakModeError ?? ""} arrow>
+                            <TextField
+                              select
+                              variant="standard"
+                              fullWidth
+                              error={Boolean(err?.peakModeError)}
+                              value={row.peak_mode}
+                              onChange={(e) =>
+                                handleUpdateRow(index, "peak_mode", e.target.value)
+                              }
+                            >
+                              <MenuItem value="narrow">narrow</MenuItem>
+                              <MenuItem value="broad">broad</MenuItem>
+                              <MenuItem value="">(Control / IgG)</MenuItem>
+                            </TextField>
+                          </Tooltip>
                         </TableCell>
                         <TableCell>
-                          <TextField
-                            variant="standard"
-                            fullWidth
-                            value={row.replicate}
-                            onChange={(e) =>
-                              handleUpdateRow(index, "replicate", e.target.value)
-                            }
-                          />
+                          <Tooltip title={err?.replicateError ?? ""} arrow>
+                            <TextField
+                              variant="standard"
+                              fullWidth
+                              error={Boolean(err?.replicateError)}
+                              value={row.replicate}
+                              onChange={(e) =>
+                                handleUpdateRow(index, "replicate", e.target.value)
+                              }
+                            />
+                          </Tooltip>
                         </TableCell>
                         <TableCell>
                           <Tooltip title={err?.controlIdError ?? ""} arrow>
@@ -684,6 +966,19 @@ export const SamplesheetPage: React.FC<SamplesheetPageProps> = ({
                             />
                           </Tooltip>
                         </TableCell>
+                        {showBatchColumn && (
+                          <TableCell>
+                            <TextField
+                              variant="standard"
+                              fullWidth
+                              value={row.batch ?? ""}
+                              onChange={(e) =>
+                                handleUpdateRow(index, "batch", e.target.value)
+                              }
+                              placeholder="e.g. L004"
+                            />
+                          </TableCell>
+                        )}
                         <TableCell align="right">
                           <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                             <Tooltip title="Duplicate row">

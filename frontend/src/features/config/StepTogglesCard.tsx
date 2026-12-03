@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Alert,
   Box,
   Button,
   Card,
@@ -23,66 +24,91 @@ export interface StepToggleDefinition {
   description: string;
 }
 
+const CALLER_TOGGLE_MAP: Record<ExperimentConfig["active_peak_caller"], keyof ExperimentConfig> = {
+  macs2: "run_macs2_callpeak",
+  homer: "run_homer_findpeaks",
+  seacr: "run_seacr_callpeak",
+  epic2: "run_epic2_callpeak",
+};
+
 export const STEP_TOGGLES: StepToggleDefinition[] = [
   {
     key: "run_macs2_callpeak",
     label: "MACS2 Peak Calling",
-    step: "Step a",
+    step: "Step c",
     description: "Call narrow/broad peaks per sample using MACS2",
   },
   {
     key: "run_homer_findpeaks",
     label: "HOMER findPeaks",
-    step: "Step a",
+    step: "Step c",
     description: "Call factor/histone peaks using HOMER tag directories",
+  },
+  {
+    key: "run_seacr_callpeak",
+    label: "SEACR Peak Calling",
+    step: "Step c",
+    description: "CUT&RUN sparse bedGraph-based peak calling",
+  },
+  {
+    key: "run_epic2_callpeak",
+    label: "epic2 Broad-Domain Calling",
+    step: "Step c",
+    description: "SICER-based broad-domain peak caller directly on BAMs",
+  },
+  {
+    key: "run_filter_peaks",
+    label: "Filter chrM & Blacklist Peaks",
+    step: "Step c",
+    description: "Remove mitochondrial and blacklist regions before merging/quantification",
   },
   {
     key: "run_merge_replicate_peaks",
     label: "Merge Replicate Peaks",
-    step: "Step b",
+    step: "Step d",
     description: "Keep consensus peaks present in >= min_replicate_overlap replicates",
   },
   {
     key: "run_merge_master_peaks",
     label: "Merge Master Peaks",
-    step: "Step b",
+    step: "Step d",
     description: "Create master union peak set across conditions per target",
   },
   {
     key: "run_homer_annotatepeaks",
     label: "HOMER annotatePeaks",
-    step: "Step c",
+    step: "Step e",
     description: "Genomic feature annotation and tag quantification across peaks",
   },
   {
     key: "run_homer_diffpeaks",
     label: "HOMER Differential Peaks",
-    step: "Step c",
+    step: "Step f",
     description: "Run getDifferentialPeaksReplicates for configured contrasts",
   },
   {
     key: "run_deeptools_metapeak",
-    label: "deepTools Metapeak & Tornado",
-    step: "Step d",
-    description: "Generate computeMatrix and plotHeatmap signal profiles",
+    label: "deepTools Metapeak & Gene Plots",
+    step: "Step g",
+    description: "Generate computeMatrix and plotHeatmap peak & gene-level signal profiles",
   },
   {
     key: "run_homer_findmotifs",
     label: "HOMER Motif Discovery",
-    step: "Step d",
+    step: "Step h",
     description: "Run findMotifsGenome.pl on merged and differential peaks",
   },
   {
     key: "run_meme_streme",
     label: "MEME STREME Motifs",
-    step: "Step d",
+    step: "Step h",
     description: "De novo motif discovery using MEME Suite STREME",
   },
   {
     key: "run_summary_plots",
-    label: "Summary & Volcano QC Plots",
-    step: "Step d",
-    description: "Automated peak counts, annotation distributions, and volcano plots",
+    label: "Summary, QC & Volcano Plots",
+    step: "Step i",
+    description: "Automated peak counts, deepTools correlation/fingerprint QC, and volcano plots",
   },
 ];
 
@@ -93,6 +119,20 @@ export interface StepTogglesCardProps {
 
 export const StepTogglesCard: React.FC<StepTogglesCardProps> = ({ config, onUpdateField }) => {
   const enabledCount = STEP_TOGGLES.filter((item) => Boolean(config[item.key])).length;
+  const activeCallerToggle = CALLER_TOGGLE_MAP[config.active_peak_caller];
+  const downstreamRequiresPeaks =
+    config.run_filter_peaks ||
+    config.run_merge_replicate_peaks ||
+    config.run_merge_master_peaks ||
+    config.run_homer_annotatepeaks ||
+    config.run_homer_diffpeaks ||
+    config.run_deeptools_metapeak ||
+    config.run_homer_findmotifs ||
+    config.run_meme_streme;
+  const missingActiveCaller =
+    downstreamRequiresPeaks &&
+    !config.reuse_from?.trim() &&
+    !Boolean(config[activeCallerToggle]);
 
   const handleSetAll = (enabled: boolean) => {
     for (const item of STEP_TOGGLES) {
@@ -133,7 +173,22 @@ export const StepTogglesCard: React.FC<StepTogglesCardProps> = ({ config, onUpda
       />
       <Divider />
       <CardContent>
-        <Grid container spacing={2}>
+        <Stack spacing={2}>
+          {enabledCount === 0 && (
+            <Alert severity="error">
+              All 13 <code>run_*</code> step toggles are disabled. Nextflow will fail fast at
+              startup until at least one step is enabled.
+            </Alert>
+          )}
+          {missingActiveCaller && (
+            <Alert severity="warning">
+              <code>active_peak_caller</code> is set to <strong>{config.active_peak_caller}</strong>
+              , but <code>{activeCallerToggle}</code> is disabled and <code>params.reuse_from</code>{" "}
+              is empty. Enable <code>{activeCallerToggle}</code> or provide a prior results
+              directory in <code>reuse_from</code>.
+            </Alert>
+          )}
+          <Grid container spacing={2}>
           {STEP_TOGGLES.map((item) => {
             const checked = Boolean(config[item.key]);
             return (
@@ -189,7 +244,8 @@ export const StepTogglesCard: React.FC<StepTogglesCardProps> = ({ config, onUpda
               </Grid>
             );
           })}
-        </Grid>
+          </Grid>
+        </Stack>
       </CardContent>
     </Card>
   );

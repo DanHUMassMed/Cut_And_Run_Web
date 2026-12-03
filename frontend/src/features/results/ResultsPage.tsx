@@ -53,11 +53,13 @@ export interface ResultsPageProps {
 const CATEGORIES = [
   { id: "all", label: "All Outputs" },
   { id: "15_summary_plots", label: "Summary QC Plots (PNG)" },
-  { id: "13_metapeak_plots", label: "Metapeak Tornado Plots (PDF)" },
+  { id: "13_metapeak_plots", label: "Metapeak & Gene Plots (PDF)" },
   { id: "14_motifs", label: "Motif Discovery (HTML)" },
   { id: "12_differential_peaks", label: "Differential Peaks" },
   { id: "11_peak_quantification", label: "Peak Annotations" },
+  { id: "10_merged_peaks", label: "Merged Peaks" },
   { id: "09_peaks", label: "Called Peaks" },
+  { id: "pipeline_info", label: "Pipeline Reports" },
 ];
 
 export function formatBytes(bytes: number): string {

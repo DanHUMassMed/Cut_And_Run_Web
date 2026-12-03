@@ -73,9 +73,11 @@ async def save_template_from_current_project(
 
     if payload.include_samplesheet_rows and samplesheet_repo.exists():
         rows = samplesheet_repo.load()
-        lines = [",".join(SAMPLESHEET_FIELDNAMES)]
+        has_batch = any("batch" in row and str(row.get("batch", "")).strip() for row in rows)
+        columns = [*SAMPLESHEET_FIELDNAMES, "batch"] if has_batch else list(SAMPLESHEET_FIELDNAMES)
+        lines = [",".join(columns)]
         for row in rows:
-            lines.append(",".join(str(row.get(col, "")) for col in SAMPLESHEET_FIELDNAMES))
+            lines.append(",".join(str(row.get(col, "")) for col in columns))
         csv_text = "\n".join(lines) + "\n"
     else:
         csv_text = ",".join(SAMPLESHEET_FIELDNAMES) + "\n"
